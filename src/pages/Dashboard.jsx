@@ -161,7 +161,7 @@ function MemberCard({ m }) {
   const extra = conds.length - 2
 
   return (
-    <div className={`flex-shrink-0 w-48 md:w-52 md:flex-shrink ${card} p-4 flex flex-col gap-3
+    <div className={`flex-shrink-0 w-48 md:w-auto ${card} p-4 flex flex-col gap-3
       hover:scale-[1.02] cursor-default snap-start md:snap-align-none`}>
       <div className="flex items-center gap-3">
         <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#00C58A]/20 to-teal-100
@@ -583,7 +583,7 @@ export default function Dashboard() {
             </div>
           ) : (
             <div className="flex gap-3 overflow-x-auto -mx-4 px-4 pb-2 snap-x snap-mandatory
-              md:flex-wrap md:overflow-x-visible md:mx-0 md:px-0 md:snap-none">
+              md:grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 md:overflow-x-visible md:mx-0 md:px-0 md:snap-none">
               {members.map((m, i) => <MemberCard key={m.id || i} m={m}/>)}
             </div>
           )}
