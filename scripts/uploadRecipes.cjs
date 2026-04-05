@@ -17,20 +17,22 @@ async function main() {
   }
 
   const raw = fs.readFileSync(csvPath, 'utf-8');
-  const lines = raw.split('\n').filter(l => l.trim());
-  const headers = parseCSVLine(lines[0]);
+  const rows = parseCSV(raw);
+  const headers = rows[0];
   console.log('CSV headers found:', headers.join(', '));
 
   const records = [];
-  for (let i = 1; i < lines.length; i++) {
-    const vals = parseCSVLine(lines[i]);
+  for (let i = 1; i < rows.length; i++) {
+    const vals = rows[i];
     if (vals.length < 2) continue;
     const obj = {};
     headers.forEach((h, idx) => { obj[h.trim()] = (vals[idx] || '').trim(); });
+
+    const isForeignVal = (obj['Is_Foreign'] || '').toUpperCase();
     records.push({
       recipe_name:     obj['RecipeName'] || obj['recipe_name'] || '',
       zone:            obj['Zone'] || obj['zone'] || null,
-      is_foreign:      (obj['Is_Foreign'] || '').toLowerCase() === 'true',
+      is_foreign:      isForeignVal === 'YES' || isForeignVal === 'TRUE' || isForeignVal === '1',
       cuisine:         obj['Cuisine'] || obj['cuisine'] || null,
       course:          obj['Course'] || obj['course'] || null,
       diet:            obj['Diet'] || obj['diet'] || null,
@@ -42,14 +44,27 @@ async function main() {
     });
   }
 
-  console.log(`Parsed ${records.length} recipes. Uploading to Supabase in batches of 200...`);
+  const valid = records.filter(r => r.recipe_name);
+  console.log(`Parsed ${rows.length - 1} data rows, ${valid.length} with recipe_name.`);
+
+  if (valid.length < 100) {
+    console.error('Too few valid records — aborting to prevent bad upload.');
+    process.exit(1);
+  }
+
+  console.log('Sample records:');
+  for (let i = 0; i < Math.min(3, valid.length); i++) {
+    console.log(`  [${i}] ${valid[i].recipe_name} | zone=${valid[i].zone} | foreign=${valid[i].is_foreign} | cuisine=${valid[i].cuisine}`);
+  }
+
+  console.log(`\nUploading ${valid.length} recipes to Supabase in batches of 200...`);
 
   const BATCH = 200;
   let done = 0;
   let failed = 0;
 
-  for (let i = 0; i < records.length; i += BATCH) {
-    const batch = records.slice(i, i + BATCH).filter(r => r.recipe_name);
+  for (let i = 0; i < valid.length; i += BATCH) {
+    const batch = valid.slice(i, i + BATCH);
     const body = JSON.stringify(batch);
 
     const res = await fetch(`${SUPABASE_URL}/rest/v1/recipes`, {
@@ -65,10 +80,10 @@ async function main() {
 
     if (res.ok) {
       done += batch.length;
-      console.log(`  ✅ Uploaded ${done}/${records.length}`);
+      console.log(`  ✅ Uploaded ${done}/${valid.length}`);
     } else {
       const err = await res.text();
-      console.error(`  ❌ Batch ${i}-${i+BATCH} failed:`, err.substring(0, 100));
+      console.error(`  ❌ Batch ${i}-${i+BATCH} failed:`, err.substring(0, 200));
       failed += batch.length;
     }
 
@@ -78,23 +93,63 @@ async function main() {
   console.log(`\nDone! ${done} uploaded, ${failed} failed.`);
 }
 
-function parseCSVLine(line) {
-  const result = [];
-  let cur = '';
+function parseCSV(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      inQuotes = !inQuotes;
-    } else if (ch === ',' && !inQuotes) {
-      result.push(cur);
-      cur = '';
+  let i = 0;
+
+  while (i < text.length) {
+    const ch = text[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (i + 1 < text.length && text[i + 1] === '"') {
+          cell += '"';
+          i += 2;
+        } else {
+          inQuotes = false;
+          i++;
+        }
+      } else {
+        cell += ch;
+        i++;
+      }
     } else {
-      cur += ch;
+      if (ch === '"') {
+        inQuotes = true;
+        i++;
+      } else if (ch === ',') {
+        row.push(cell);
+        cell = '';
+        i++;
+      } else if (ch === '\n' || ch === '\r') {
+        row.push(cell);
+        cell = '';
+        if (ch === '\r' && i + 1 < text.length && text[i + 1] === '\n') {
+          i++;
+        }
+        if (row.length > 1 || (row.length === 1 && row[0].trim())) {
+          rows.push(row);
+        }
+        row = [];
+        i++;
+      } else {
+        cell += ch;
+        i++;
+      }
     }
   }
-  result.push(cur);
-  return result;
+
+  if (cell || row.length > 0) {
+    row.push(cell);
+    if (row.length > 1 || (row.length === 1 && row[0].trim())) {
+      rows.push(row);
+    }
+  }
+
+  return rows;
 }
 
 main().catch(console.error);
