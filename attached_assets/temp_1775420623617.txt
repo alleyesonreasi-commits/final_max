@@ -1,0 +1,614 @@
+import { useState, useEffect } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
+import { supabase } from '../supabase'
+import { useAuth } from '../AuthContext'
+
+// ─── LABEL MAP ────────────────────────────────────────────────────────────────
+const LABEL_MAP = {
+  weight_loss: 'Weight Loss', weight_gain: 'Weight Gain',
+  maintain: 'Maintain Weight', build_muscle: 'Build Muscle',
+  manage_condition: 'Manage Condition', no_goal: 'No Specific Goal',
+  early_childhood_nutrition: 'Early Childhood Nutrition',
+  healthy_growth: 'Healthy Growth & School', senior_nutrition: 'Senior Nutrition',
+  strictly_vegetarian: 'Strictly Veg', jain_vegetarian: 'Jain Veg',
+  eggetarian: 'Eggetarian', non_vegetarian: 'Non-Veg',
+  occasional_non_veg: 'Occ. Non-Veg',
+  sedentary: 'Sedentary', lightly_active: 'Lightly Active',
+  moderately_active: 'Moderately Active', very_active: 'Very Active',
+  diabetes: 'Diabetes', hypertension: 'Hypertension', anaemia: 'Anaemia',
+  obesity: 'Obesity', high_cholesterol: 'High Cholesterol',
+  hypothyroid: 'Hypothyroid', pcos: 'PCOS', kidney_issues: 'Kidney Issues',
+}
+const toLabel = k => LABEL_MAP[k] || (k ? k.replace(/_/g, ' ') : '—')
+
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+const memberEmoji = m => {
+  const age = parseInt(m.age) || 0
+  const g = (m.gender || '').toLowerCase()
+  if (age < 2)  return '👶'
+  if (age < 13) return g === 'female' ? '👧' : '👦'
+  if (age < 18) return g === 'female' ? '👱‍♀️' : '🧑'
+  if (age >= 60) return g === 'female' ? '👵' : '👴'
+  return g === 'female' ? '👩' : '👨'
+}
+
+const DIET_EMOJI = {
+  strictly_vegetarian: '🌿', jain_vegetarian: '⚪',
+  eggetarian: '🥚', non_vegetarian: '🍗', occasional_non_veg: '🍗',
+}
+
+const CONDITION_STYLE = {
+  diabetes:        'bg-red-50 text-red-700 border-red-200',
+  hypertension:    'bg-orange-50 text-orange-700 border-orange-200',
+  anaemia:         'bg-yellow-50 text-yellow-800 border-yellow-300',
+  obesity:         'bg-purple-50 text-purple-700 border-purple-200',
+  high_cholesterol:'bg-amber-50 text-amber-700 border-amber-200',
+  hypothyroid:     'bg-blue-50 text-blue-700 border-blue-200',
+  pcos:            'bg-pink-50 text-pink-700 border-pink-200',
+  kidney_issues:   'bg-indigo-50 text-indigo-700 border-indigo-200',
+}
+const condStyle = c => CONDITION_STYLE[c] || 'bg-gray-50 text-gray-600 border-gray-200'
+
+function todayStr() {
+  return new Date().toLocaleDateString('en-IN', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  })
+}
+function greet() {
+  const h = new Date().getHours()
+  if (h < 12) return 'Suprabhat! 🌅'
+  if (h < 17) return 'Namaste! ☀️'
+  return 'Shubh Sandhya! 🌆'
+}
+
+// ─── SKELETON ─────────────────────────────────────────────────────────────────
+function Sk({ className = '' }) {
+  return <div className={`animate-pulse bg-slate-200 rounded-xl ${className}`} />
+}
+
+// ─── HARMONY SCORE RING ───────────────────────────────────────────────────────
+function HarmonyRing({ score, hasPlan }) {
+  const R    = 52
+  const circ = 2 * Math.PI * R
+  const fill = hasPlan ? (Math.min(Math.max(score, 0), 100) / 100) * circ : 0
+  const color = score >= 80 ? '#10b981' : score >= 60 ? '#f59e0b' : '#ef4444'
+
+  return (
+    <svg width="136" height="136" viewBox="0 0 136 136">
+      <defs>
+        <filter id="glow">
+          <feGaussianBlur stdDeviation="2" result="blur" />
+          <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
+      </defs>
+      {/* Track */}
+      <circle cx="68" cy="68" r={R} fill="none" stroke="#e2e8f0" strokeWidth="10" />
+      {/* Fill arc */}
+      {hasPlan && (
+        <circle
+          cx="68" cy="68" r={R} fill="none"
+          stroke={color} strokeWidth="10"
+          strokeDasharray={`${fill} ${circ}`}
+          strokeLinecap="round"
+          transform="rotate(-90 68 68)"
+          filter="url(#glow)"
+          style={{ transition: 'stroke-dasharray 1.4s cubic-bezier(.4,0,.2,1)' }}
+        />
+      )}
+      {/* Center text */}
+      {hasPlan ? (
+        <>
+          <text x="68" y="62" textAnchor="middle" fontSize="26" fontWeight="800" fill={color}>{score}</text>
+          <text x="68" y="78" textAnchor="middle" fontSize="11" fill="#94a3b8" fontWeight="500">/100</text>
+        </>
+      ) : (
+        <>
+          <text x="68" y="63" textAnchor="middle" fontSize="11" fontWeight="700" fill="#94a3b8">NOT YET</text>
+          <text x="68" y="79" textAnchor="middle" fontSize="11" fontWeight="700" fill="#94a3b8">GENERATED</text>
+        </>
+      )}
+    </svg>
+  )
+}
+
+// ─── MEMBER CARD ──────────────────────────────────────────────────────────────
+function MemberCard({ m }) {
+  const conds = Array.isArray(m.health_conditions)
+    ? m.health_conditions.filter(c => c && c !== 'none')
+    : []
+  const shown = conds.slice(0, 2)
+  const extra = conds.length - 2
+
+  return (
+    <div className="flex-shrink-0 w-52 bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-all duration-200 p-4 flex flex-col gap-2.5">
+      {/* Avatar row */}
+      <div className="flex items-center gap-3">
+        <div className="w-11 h-11 rounded-full bg-gradient-to-br from-emerald-50 to-teal-100 flex items-center justify-center text-2xl flex-shrink-0">
+          {memberEmoji(m)}
+        </div>
+        <div className="min-w-0">
+          <p className="font-bold text-slate-800 truncate text-sm">{m.name || 'Member'}</p>
+          <p className="text-xs text-slate-400">
+            {m.age}y · {m.gender ? m.gender.charAt(0).toUpperCase() + m.gender.slice(1) : '—'}
+          </p>
+        </div>
+      </div>
+
+      {/* Divider */}
+      <div className="h-px bg-slate-100" />
+
+      {/* Diet */}
+      <div className="flex items-center gap-1.5">
+        <span className="text-base">{DIET_EMOJI[m.dietary_type] || '🍽️'}</span>
+        <span className="text-xs text-slate-600 font-medium leading-tight">{toLabel(m.dietary_type)}</span>
+      </div>
+
+      {/* Goal */}
+      {m.primary_goal && (
+        <div className="flex items-center gap-1.5">
+          <span className="text-base">🎯</span>
+          <span className="text-xs text-slate-500 leading-tight">{toLabel(m.primary_goal)}</span>
+        </div>
+      )}
+
+      {/* Calorie target */}
+      {m.daily_calorie_target && (
+        <div className="bg-emerald-50 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
+          <span className="text-base">🔥</span>
+          <span className="text-xs font-bold text-emerald-700">
+            ~{Math.round(m.daily_calorie_target).toLocaleString('en-IN')} kcal/day
+          </span>
+        </div>
+      )}
+
+      {/* Health conditions */}
+      {conds.length > 0 ? (
+        <div className="flex flex-wrap gap-1">
+          {shown.map(c => (
+            <span key={c} className={`text-xs px-2 py-0.5 rounded-full border font-medium ${condStyle(c)}`}>
+              {toLabel(c)}
+            </span>
+          ))}
+          {extra > 0 && (
+            <span className="text-xs px-2 py-0.5 rounded-full border bg-gray-50 text-gray-500 border-gray-200">
+              +{extra}
+            </span>
+          )}
+        </div>
+      ) : (
+        <span className="text-xs text-emerald-600 font-semibold">✅ No conditions</span>
+      )}
+    </div>
+  )
+}
+
+// ─── QUICK ACTION CARD ────────────────────────────────────────────────────────
+function QCard({ emoji, title, sub, gradient, onClick, disabled = false, badge }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`relative overflow-hidden rounded-2xl p-4 text-left w-full
+        transition-all duration-200
+        ${disabled
+          ? 'opacity-50 cursor-not-allowed'
+          : 'hover:scale-[1.03] hover:shadow-lg active:scale-[0.97] cursor-pointer'}
+        ${gradient} shadow-sm`}
+    >
+      {badge && (
+        <span className="absolute top-3 right-3 bg-white/25 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase tracking-wide">
+          {badge}
+        </span>
+      )}
+      <span className="text-2xl mb-2 block leading-none">{emoji}</span>
+      <p className="font-bold text-white text-sm leading-tight">{title}</p>
+      {sub && <p className="text-xs text-white/75 mt-0.5 leading-tight">{sub}</p>}
+    </button>
+  )
+}
+
+// ─── BOTTOM NAV ───────────────────────────────────────────────────────────────
+const NAV = [
+  { icon: '🏠', label: 'Home',    path: '/' },
+  { icon: '🍽️', label: 'Meals',   path: '/meal-plan' },
+  { icon: '💬', label: 'AI Chat', path: '/chat' },
+  { icon: '🛒', label: 'Grocery', path: '/grocery' },
+  { icon: '👤', label: 'Profile', path: '/profile' },
+]
+
+function BottomNav() {
+  const navigate  = useNavigate()
+  const location  = useLocation()
+  return (
+    <nav className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-100 z-30 safe-area-inset">
+      <div className="max-w-lg mx-auto flex">
+        {NAV.map(({ icon, label, path }) => {
+          const active = location.pathname === path
+          return (
+            <button key={path} onClick={() => navigate(path)}
+              className={`flex-1 flex flex-col items-center py-2.5 gap-0.5 transition-colors
+                ${active ? 'text-emerald-600' : 'text-slate-400 hover:text-slate-600'}`}>
+              <span className={`text-xl leading-none transition-transform duration-150 ${active ? 'scale-110' : ''}`}>
+                {icon}
+              </span>
+              <span className={`text-[10px] font-semibold tracking-wide ${active ? 'text-emerald-600' : ''}`}>
+                {label}
+              </span>
+              {active && (
+                <span className="absolute bottom-0 w-6 h-0.5 bg-emerald-500 rounded-full" />
+              )}
+            </button>
+          )
+        })}
+      </div>
+    </nav>
+  )
+}
+
+// ─── MAIN DASHBOARD ───────────────────────────────────────────────────────────
+export default function Dashboard() {
+  const { user }  = useAuth()
+  const navigate  = useNavigate()
+
+  const [loading,    setLoading]    = useState(true)
+  const [family,     setFamily]     = useState(null)
+  const [members,    setMembers]    = useState([])
+  const [latestPlan, setLatestPlan] = useState(null)
+  const [error,      setError]      = useState('')
+
+  useEffect(() => { if (user) loadData() }, [user])
+
+  const loadData = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      // 1 — Family
+      const { data: fams, error: e1 } = await supabase
+        .from('families')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+      if (e1) throw e1
+
+      if (!fams || fams.length === 0) {
+        navigate('/family-setup', { replace: true })
+        return
+      }
+      const fam = fams[0]
+      setFamily(fam)
+
+      // 2 — Members
+      const { data: mems, error: e2 } = await supabase
+        .from('family_members')
+        .select('*')
+        .eq('family_id', fam.id)
+        .order('age', { ascending: false })
+      if (e2) throw e2
+      setMembers(mems || [])
+
+      // 3 — Latest meal plan (defensive — table may not exist yet)
+      try {
+        const { data: plans } = await supabase
+          .from('meal_plans')
+          .select('id, harmony_score, harmony_score_breakdown, generation_status, created_at')
+          .eq('family_id', fam.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+        if (plans && plans.length > 0) setLatestPlan(plans[0])
+      } catch (_) {
+        // table doesn't exist yet — silently ignore, show empty state
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to load dashboard data.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // ── Derived values ──────────────────────────────────────────────────────────
+  const hasPlan      = !!latestPlan
+  const harmonyScore = latestPlan?.harmony_score ?? 0
+  const userName     = user?.user_metadata?.name
+                       || user?.email?.split('@')[0]
+                       || 'Friend'
+  const familyLabel  = family?.name
+                       || (family?.state_region ? `${family.state_region} Family` : 'My Family')
+
+  // ── Loading skeleton ────────────────────────────────────────────────────────
+  if (loading) return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-emerald-50/30 to-teal-50/20 p-4 pb-32">
+      <div className="max-w-lg mx-auto space-y-4 pt-16">
+        <Sk className="h-8 w-48" />
+        <Sk className="h-4 w-36" />
+        <Sk className="h-56 w-full" />
+        <Sk className="h-52 w-full" />
+        <div className="grid grid-cols-2 gap-3">
+          <Sk className="h-28" /><Sk className="h-28" />
+          <Sk className="h-28" /><Sk className="h-28" />
+        </div>
+      </div>
+    </div>
+  )
+
+  // ── Error state ─────────────────────────────────────────────────────────────
+  if (error) return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
+      <div className="bg-white rounded-3xl p-7 shadow-sm border border-red-100 text-center max-w-sm w-full">
+        <p className="text-4xl mb-3">⚠️</p>
+        <p className="text-slate-700 font-semibold text-sm">{error}</p>
+        <button onClick={loadData}
+          className="mt-5 bg-emerald-500 text-white px-6 py-2.5 rounded-xl text-sm font-bold hover:bg-emerald-600 transition-colors">
+          Try Again
+        </button>
+      </div>
+    </div>
+  )
+
+  // ── Dashboard render ────────────────────────────────────────────────────────
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-emerald-50/20 to-teal-50/10 pb-32">
+
+      {/* ── STICKY HEADER ─────────────────────────────────────────────────── */}
+      <header className="sticky top-0 z-20 bg-white/85 backdrop-blur-md border-b border-slate-100">
+        <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between">
+          <div>
+            <p className="text-[10px] text-emerald-600 font-bold uppercase tracking-widest">NutriNext</p>
+            <p className="text-sm font-bold text-slate-800 leading-tight">{familyLabel}</p>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => navigate('/profile')}
+              className="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 text-white font-extrabold text-sm flex items-center justify-center shadow-sm hover:opacity-90 transition-opacity">
+              {userName.charAt(0).toUpperCase()}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-lg mx-auto px-4 pt-5 space-y-6">
+
+        {/* ── GREETING ──────────────────────────────────────────────────────── */}
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-800 tracking-tight">
+            {greet()} <span className="font-medium text-slate-500">{userName}!</span>
+          </h1>
+          <p className="text-xs text-slate-400 mt-1 font-medium">{todayStr()}</p>
+        </div>
+
+        {/* ── HARMONY SCORE CARD ────────────────────────────────────────────── */}
+        <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
+          <div className="p-5">
+            <div className="flex items-center justify-between">
+              <div className="flex-1 pr-4">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">
+                  Family Harmony Score
+                </p>
+                <p className="text-slate-700 text-sm font-medium leading-relaxed">
+                  {hasPlan
+                    ? 'Based on resolved family constraints in your active meal plan.'
+                    : 'Generate your first meal plan to unlock your family\'s Harmony Score.'}
+                </p>
+
+                {/* Score breakdown pill */}
+                {hasPlan && latestPlan.harmony_score_breakdown?.summary && (
+                  <div className="mt-3 bg-slate-50 rounded-xl p-3">
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      {latestPlan.harmony_score_breakdown.summary}
+                    </p>
+                  </div>
+                )}
+
+                {/* Score badges row */}
+                {hasPlan && (
+                  <div className="flex gap-2 mt-3 flex-wrap">
+                    <span className={`text-xs px-2.5 py-1 rounded-full font-bold border
+                      ${harmonyScore >= 80
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : harmonyScore >= 60
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-red-50 text-red-700 border-red-200'
+                      }`}>
+                      {harmonyScore >= 80 ? '🟢 Excellent' : harmonyScore >= 60 ? '🟡 Good' : '🔴 Needs Work'}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <HarmonyRing score={harmonyScore} hasPlan={hasPlan} />
+            </div>
+          </div>
+
+          {/* CTA strip */}
+          {!hasPlan ? (
+            <div className="bg-gradient-to-r from-emerald-500 to-teal-500 px-5 py-4 flex items-center justify-between">
+              <div>
+                <p className="text-white font-bold text-sm">Ready to plan this week?</p>
+                <p className="text-white/75 text-xs mt-0.5">AI generates in under 90 seconds ✨</p>
+              </div>
+              <button
+                onClick={() => navigate('/meal-plan/context')}
+                className="bg-white text-emerald-600 font-extrabold text-sm px-4 py-2 rounded-xl hover:bg-emerald-50 transition-colors shadow-sm flex-shrink-0">
+                Generate →
+              </button>
+            </div>
+          ) : (
+            <div className="border-t border-slate-100 px-5 py-3 flex items-center justify-between">
+              <p className="text-[11px] text-slate-400">
+                Generated {new Date(latestPlan.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+              </p>
+              <button
+                onClick={() => navigate('/meal-plan')}
+                className="text-emerald-600 font-bold text-xs hover:text-emerald-700 transition-colors">
+                View Meal Plan →
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* ── FAMILY MEMBERS ─────────────────────────────────────────────────── */}
+        <div>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-base font-extrabold text-slate-800">👨‍👩‍👧‍👦 Family Members</h2>
+            <span className="bg-emerald-100 text-emerald-700 text-xs font-bold px-2.5 py-1 rounded-full">
+              {members.length} member{members.length !== 1 ? 's' : ''}
+            </span>
+          </div>
+
+          {members.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-7 text-center">
+              <p className="text-3xl mb-2">👪</p>
+              <p className="text-slate-600 font-semibold text-sm">No members found</p>
+              <p className="text-slate-400 text-xs mt-1">Complete your family profile to see members here.</p>
+              <button onClick={() => navigate('/family-setup')}
+                className="mt-4 text-emerald-600 font-bold text-sm hover:text-emerald-700">
+                Set up family →
+              </button>
+            </div>
+          ) : (
+            <div
+              className="flex gap-3 overflow-x-auto pb-3 -mx-4 px-4"
+              style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+            >
+              {members.map((m, i) => <MemberCard key={m.id || i} m={m} />)}
+            </div>
+          )}
+        </div>
+
+        {/* ── QUICK ACTIONS ──────────────────────────────────────────────────── */}
+        <div>
+          <h2 className="text-base font-extrabold text-slate-800 mb-3">⚡ Quick Actions</h2>
+          <div className="grid grid-cols-2 gap-3">
+            <QCard
+              emoji="🍽️"
+              title={hasPlan ? 'View Meal Plan' : 'Generate Meal Plan'}
+              sub={hasPlan ? "See this week's meals" : 'AI planning in 90 sec'}
+              gradient="bg-gradient-to-br from-emerald-500 to-teal-600"
+              onClick={() => navigate(hasPlan ? '/meal-plan' : '/meal-plan/context')}
+              badge={hasPlan ? undefined : 'New'}
+            />
+            <QCard
+              emoji="💬"
+              title="Kal Kya Banayein?"
+              sub="Chat with your AI nutritionist"
+              gradient="bg-gradient-to-br from-violet-500 to-purple-600"
+              onClick={() => navigate('/chat')}
+            />
+            <QCard
+              emoji="🛒"
+              title="Grocery List"
+              sub={hasPlan ? "View this week's list" : 'Generate plan first'}
+              gradient="bg-gradient-to-br from-orange-400 to-rose-500"
+              onClick={() => hasPlan && navigate('/grocery')}
+              disabled={!hasPlan}
+            />
+            <QCard
+              emoji="📖"
+              title="Browse Recipes"
+              sub="12,771 Indian recipes"
+              gradient="bg-gradient-to-br from-blue-500 to-indigo-600"
+              onClick={() => navigate('/recipes')}
+            />
+          </div>
+        </div>
+
+        {/* ── THIS WEEK PREVIEW ──────────────────────────────────────────────── */}
+        <div>
+          <h2 className="text-base font-extrabold text-slate-800 mb-3">📅 This Week</h2>
+          {!hasPlan ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-7 text-center">
+              <p className="text-4xl mb-3">🗓️</p>
+              <p className="text-slate-700 font-bold text-sm">No Meal Plan Generated Yet</p>
+              <p className="text-slate-400 text-xs mt-1.5 leading-relaxed max-w-xs mx-auto">
+                Your 7-day AI meal plan with per-member plate modifications will appear here.
+              </p>
+              <button
+                onClick={() => navigate('/meal-plan/context')}
+                className="mt-5 bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-sm font-extrabold px-7 py-2.5 rounded-xl hover:opacity-90 transition-opacity shadow-sm">
+                ✨ Generate First Plan
+              </button>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Meal plan is active.
+                Tap <span className="font-bold text-emerald-600">View Meal Plan</span> to see your daily meals, plate-level modifications, and prep reminders.
+              </p>
+              <button onClick={() => navigate('/meal-plan')}
+                className="mt-4 w-full bg-emerald-50 text-emerald-700 text-sm font-extrabold py-2.5 rounded-xl hover:bg-emerald-100 transition-colors">
+                View Full Week Plan →
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* ── BUDGET SNAPSHOT ────────────────────────────────────────────────── */}
+        <div>
+          <h2 className="text-base font-extrabold text-slate-800 mb-3">💰 Budget Snapshot</h2>
+          <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+            {!hasPlan ? (
+              <div className="p-6 text-center">
+                <p className="text-3xl mb-2">💳</p>
+                <p className="text-slate-600 font-semibold text-sm">Budget not configured yet</p>
+                <p className="text-slate-400 text-xs mt-1.5 leading-relaxed max-w-xs mx-auto">
+                  You'll set your monthly grocery budget when generating your first meal plan.
+                  The app will auto-split it into Staples (40%), Perishables (50%), and Buffer (10%).
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                <div className="px-5 py-3 flex justify-between items-center">
+                  <span className="text-sm font-semibold text-slate-700">Monthly Budget</span>
+                  <span className="text-sm font-extrabold text-slate-900">
+                    ₹{latestPlan?.budget?.total?.toLocaleString('en-IN') ?? '—'}
+                  </span>
+                </div>
+                {[
+                  { label: '🏺 Staples (40%)',       key: 'staples' },
+                  { label: '🥬 Weekly Perishables',  key: 'weekly' },
+                  { label: '🍎 Buffer / Fruits (10%)', key: 'buffer' },
+                ].map(({ label, key }) => (
+                  <div key={key} className="px-5 py-3 flex justify-between items-center">
+                    <span className="text-xs text-slate-500">{label}</span>
+                    <span className="text-xs font-bold text-slate-700">
+                      ₹{latestPlan?.budget?.[key]?.toLocaleString('en-IN') ?? '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ── CLINICAL INSIGHTS TEASER ────────────────────────────────────────── */}
+        <div>
+          <h2 className="text-base font-extrabold text-slate-800 mb-3">🩺 Clinical Insights</h2>
+          <button
+            onClick={() => navigate('/health')}
+            className="w-full bg-gradient-to-br from-slate-800 via-slate-700 to-slate-800 rounded-2xl p-5 text-left hover:opacity-95 transition-opacity shadow-md group">
+            <div className="flex items-start justify-between">
+              <div className="flex-1">
+                <p className="text-white font-extrabold text-sm tracking-tight">Clinical Insights Dashboard</p>
+                <p className="text-slate-400 text-xs mt-1 leading-relaxed">
+                  Nutritional debt ledger · Medication guardrails · Health & BMI logs
+                </p>
+              </div>
+              <span className="text-slate-400 text-xl group-hover:text-white transition-colors ml-3 mt-0.5">→</span>
+            </div>
+            <div className="mt-4 flex gap-2 flex-wrap">
+              {['📊 Nutrition', '💊 Medications', '⚖️ BMI & Weight', '🩸 Blood Sugar'].map(tag => (
+                <span key={tag} className="text-xs bg-white/10 text-white/70 px-2.5 py-1 rounded-full font-medium">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          </button>
+        </div>
+
+        <div className="h-2" />
+      </div>
+
+      {/* ── BOTTOM NAVIGATION ─────────────────────────────────────────────────── */}
+      <BottomNav />
+    </div>
+  )
+}

@@ -1,0 +1,42 @@
+STEP 3 — Test Steps
+Run each test in order after the app loads at http://localhost:5173.
+Test 1 — Dashboard loads without crash
+Log in as your existing user (profile already complete). You should land on / — the Dashboard.
+Expected: Page loads with a gradient background, sticky top header showing "NutriNext" and your family's state region, and greeting like "Namaste! ☀️ [your name]!"
+PASS ✅ / FAIL ❌
+Test 2 — Skeleton loading flashes briefly
+Hard-refresh the dashboard (Ctrl+Shift+R). For approximately 1 second before data loads, you should see grey animated pulse skeletons in place of the cards.
+PASS ✅ / FAIL ❌
+Test 3 — Harmony Score shows "NOT YET GENERATED"
+Since no meal plan exists, the circular ring should be: grey track ring, empty (no fill arc), text inside says "NOT YET" / "GENERATED" in grey. A green gradient banner below it says "Ready to plan this week?" with a "Generate →" button.
+PASS ✅ / FAIL ❌
+Test 4 — Family members render as horizontal scroll cards
+Your family members from Supabase should appear as horizontally scrollable cards. Each card should show: emoji avatar (age/gender appropriate), name, age·gender, dietary type with emoji (🌿/🥚/🍗 etc.), goal with 🎯, calorie target in a green pill (if height/weight/activity were filled), and health condition pills in colour-coded badges. Scroll right to see all members if more than 2.
+PASS ✅ / FAIL ❌
+Test 5 — Health conditions are colour coded
+If any member has diabetes → their badge is red. hypertension → orange. anaemia → yellow. none → shows "✅ No conditions" in green text. A member with 3+ conditions shows 2 pills and "+N more".
+PASS ✅ / FAIL ❌
+Test 6 — All 4 Quick Action buttons appear
+Four gradient buttons in a 2×2 grid: 🍽️ "Generate Meal Plan" (green), 💬 "Kal Kya Banayein?" (purple), 🛒 "Grocery List" (orange/rose — should look greyed out/disabled), 📖 "Browse Recipes" (blue). The Grocery button must appear visually dimmed because no meal plan exists.
+PASS ✅ / FAIL ❌
+Test 7 — Navigation works from Quick Actions
+Click 💬 "Kal Kya Banayein?" → should navigate to /chat.
+Click 📖 "Browse Recipes" → should navigate to /recipes.
+Click 🍽️ "Generate Meal Plan" → should navigate to /meal-plan/context.
+Click "Generate →" in the Harmony Score banner → should also go to /meal-plan/context.
+PASS ✅ / FAIL ❌
+Test 8 — "This Week" and "Budget Snapshot" show correct empty states
+"This Week" card shows the 🗓️ emoji, bold text "No Meal Plan Generated Yet", and a green "✨ Generate First Plan" button.
+"Budget Snapshot" card shows 💳 emoji and explains the 40/50/10 split will appear after first plan.
+PASS ✅ / FAIL ❌
+Test 9 — Clinical Insights teaser button
+Dark card at the bottom with "Clinical Insights Dashboard" title and 4 tag chips (📊 Nutrition, 💊 Medications, ⚖️ BMI & Weight, 🩸 Blood Sugar). Clicking it navigates to /health.
+PASS ✅ / FAIL ❌
+Test 10 — Bottom navigation bar
+Five tabs at the bottom: 🏠 Home (active, in emerald green), 🍽️ Meals, 💬 AI Chat, 🛒 Grocery, 👤 Profile. The Home icon is slightly scaled up compared to others. Tapping any tab navigates to its route.
+PASS ✅ / FAIL ❌
+Test 11 — No meal plan → no crash on Supabase error
+Open browser DevTools → Network tab. The query to meal_plans might return a 404 or empty. Dashboard should NOT crash — it should silently stay in the "no plan" state. No red error screen should appear.
+PASS ✅ / FAIL ❌
+
+All 11 pass? Dashboard is done. Come back and we'll build the Meal Plan context / weekly check-in page next (the form users fill before generating their first meal plan — this unlocks the Harmony Score and all the locked features).

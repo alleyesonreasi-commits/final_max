@@ -1,0 +1,36 @@
+STEP 3 — Test Steps
+Run each test in order. Each has a clear pass/fail.
+Test 1 — Backend health check
+Open http://localhost:5000/api/health in your browser.
+Expected: JSON showing {"status":"ok","sarvam":"configured","gemini":"configured"}. Both must say "configured" not "MISSING". PASS ✅ / FAIL ❌
+Test 2 — Mode selection screen appears
+Log in as a new user (no profile). You should land on /family-setup.
+Expected: A screen with two cards — "🤖 Talk to AI Assistant" (green border, Recommended badge) and "📝 Fill the Form". PASS ✅ / FAIL ❌
+Test 3 — Form mode still works
+Click "Fill the Form". Expected: Existing multi-step wizard starts at member count selection exactly as before. Back button from Step 1 takes you back to Mode Selection. PASS ✅ / FAIL ❌
+Test 4 — AI mode opens chat
+Go back to mode selection (refresh). Click "Talk to AI Assistant". Expected: AI chat screen opens. After ~1 second, you should hear the greeting voice (Sarvam TTS). The message "Namaste! 🙏 I'm your NutriNext profile assistant..." appears as a chat bubble. PASS ✅ / FAIL ❌
+Test 5 — "Form instead" button works
+While on AI chat, click "Form instead" in the top right. Expected: Switches back to form mode at Step 0 (member count). PASS ✅ / FAIL ❌
+Test 6 — Type message to AI
+Go back to AI mode. Type We are 3 family members and press Enter or click ↑.
+Expected: Your message appears as a green bubble. Typing dots appear. AI responds with a follow-up question. You should hear the AI response spoken aloud. PASS ✅ / FAIL ❌
+Test 7 — Off-topic deflection
+While in AI chat, type What is the best diet for diabetes? or Tell me a joke.
+Expected: AI responds with exactly "I'm here only to help set up your NutriNext family profile. Let's continue! 😊" and redirects to profile questions. It does NOT give diet advice or tell a joke. PASS ✅ / FAIL ❌
+Test 8 — Mic button (voice input)
+In AI chat, hold the 🎙️ button for 3 seconds while speaking (say your state, e.g. "Bihar"), then release.
+Expected: Button turns red and pulses while held. Status shows "Listening...". On release, status shows "Processing your speech..." then your spoken words appear as a user message. AI responds. PASS ✅ / FAIL ❌
+Test 9 — Stop speaking button
+While AI is speaking (TTS playing), the 🔇 button should appear. Click it.
+Expected: Audio stops immediately. 🔇 button disappears. PASS ✅ / FAIL ❌
+Test 10 — Full AI profile collection → form pre-fill
+Have a complete conversation with the AI and provide all required info: family size, state, dietary baseline, meals, cooking skill, and for each member: name, age, gender, activity level, dietary type, spice tolerance. When AI says "I've got all the details!", wait 2.5 seconds.
+Expected: Screen transitions to the Review step of the form wizard, with all data pre-filled (correct names, ages, state, dietary info visible in the summary cards). PASS ✅ / FAIL ❌
+Test 11 — Save from AI-collected profile
+After Test 10, click "🎉 Create My Profile".
+Expected: Redirects to /dashboard. In Supabase Table Editor → families: 1 row with correct state and dietary baseline. family_members: correct number of rows with names matching what you told the AI. Auth → Users → your user → user_metadata.profile_complete = true. PASS ✅ / FAIL ❌
+Test 12 — Language detection
+In AI chat, type in Hindi: हमारे घर में 4 लोग हैं. Expected: AI responds in Hindi. The TTS speaks back in Hindi (female voice named Meera). PASS ✅ / FAIL ❌
+
+All 12 pass? Voice + AI Chat layer is fully working on top of the form wizard. Come back and we'll build the Dashboard next.

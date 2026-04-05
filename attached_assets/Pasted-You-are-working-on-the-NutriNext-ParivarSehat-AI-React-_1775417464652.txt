@@ -1,0 +1,1568 @@
+You are working on the NutriNext / ParivarSehat AI React app. Auth + Family Profile Form Wizard are already fully working. Your job now is to add Voice + AI Chat as an ALTERNATIVE profile input method, layered on top of the existing form wizard.
+
+DO NOT touch: AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, Dashboard.jsx, ProtectedRoute.jsx
+Follow every step EXACTLY. Do not improvise. Do not add extra packages beyond what is listed.
+
+---
+
+## STEP 1: Install new packages
+
+Run these commands ONE AT A TIME in order:
+
+npm install express cors multer node-fetch@2 form-data dotenv
+npm install -D concurrently
+
+---
+
+## STEP 2: Update package.json scripts
+
+Open package.json. Find the "scripts" section. Change ONLY the "dev" script line to this value:
+
+"dev": "concurrently \"vite\" \"node server/index.js\""
+
+Leave all other scripts unchanged.
+
+---
+
+## STEP 3: Replace vite.config.js
+
+Replace the ENTIRE contents of vite.config.js with this EXACTLY:
+```js
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+      },
+    },
+  },
+})
+```
+
+---
+
+## STEP 4: Create server/index.js
+
+Create a new folder called server/ in the root of the project (same level as src/ and package.json).
+Inside server/, create a file called index.js with this content EXACTLY:
+```js
+const express = require('express')
+const cors = require('cors')
+const multer = require('multer')
+const fetch = require('node-fetch')
+const FormData = require('form-data')
+require('dotenv').config()
+
+const app = express()
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } })
+
+app.use(cors())
+app.use(express.json({ limit: '5mb' }))
+
+const SARVAM_KEY = process.env.SARVAM_API_KEY
+const GEMINI_KEY = process.env.GEMINI_API_KEY
+const PORT = process.env.API_PORT || 5000
+
+// ── HEALTH CHECK ──────────────────────────────────────────────────────────────
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    sarvam: SARVAM_KEY ? 'configured' : 'MISSING',
+    gemini: GEMINI_KEY ? 'configured' : 'MISSING',
+  })
+})
+
+// ── SPEECH TO TEXT ────────────────────────────────────────────────────────────
+app.post('/api/voice/stt', upload.single('audio'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No audio file received' })
+    if (!SARVAM_KEY) return res.status(500).json({ error: 'SARVAM_API_KEY not set in .env' })
+
+    const formData = new FormData()
+    formData.append('file', req.file.buffer, {
+      filename: 'recording.webm',
+      contentType: req.file.mimetype || 'audio/webm',
+      knownLength: req.file.buffer.length,
+    })
+    formData.append('model', 'saarika:v2')
+    formData.append('language_code', 'unknown')
+
+    const response = await fetch('https://api.sarvam.ai/speech-to-text-translate', {
+      method: 'POST',
+      headers: { 'api-subscription-key': SARVAM_KEY, ...formData.getHeaders() },
+      body: formData,
+    })
+
+    const data = await response.json()
+    if (!response.ok) {
+      console.error('[STT Error]', data)
+      return res.status(response.status).json({ error: data.message || 'Sarvam STT failed' })
+    }
+
+    console.log(`[STT] "${data.transcript}" | lang: ${data.language_code}`)
+    res.json({ transcript: data.transcript || '', language_code: data.language_code || 'en-IN' })
+  } catch (err) {
+    console.error('[STT Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── TEXT TO SPEECH ────────────────────────────────────────────────────────────
+app.post('/api/voice/tts', async (req, res) => {
+  try {
+    const { text, language_code } = req.body
+    if (!text || !text.trim()) return res.status(400).json({ error: 'No text provided' })
+    if (!SARVAM_KEY) return res.status(500).json({ error: 'SARVAM_API_KEY not set in .env' })
+
+    const supported = ['hi-IN','bn-IN','ta-IN','te-IN','mr-IN','gu-IN','kn-IN','ml-IN','pa-IN','or-IN','en-IN']
+    const targetLang = supported.includes(language_code) ? language_code : 'en-IN'
+    const truncated = text.trim().slice(0, 500)
+
+    const response = await fetch('https://api.sarvam.ai/text-to-speech', {
+      method: 'POST',
+      headers: { 'api-subscription-key': SARVAM_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inputs: [truncated],
+        target_language_code: targetLang,
+        speaker: 'meera',
+        pitch: 0,
+        pace: 1.0,
+        loudness: 1.5,
+        speech_sample_rate: 22050,
+        enable_preprocessing: true,
+        model: 'bulbul:v1',
+      }),
+    })
+
+    const data = await response.json()
+    if (!response.ok) {
+      console.error('[TTS Error]', data)
+      return res.status(response.status).json({ error: data.message || 'Sarvam TTS failed' })
+    }
+
+    res.json({ audio: data.audios?.[0] || null })
+  } catch (err) {
+    console.error('[TTS Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── AI PROFILE CHAT ───────────────────────────────────────────────────────────
+app.post('/api/ai/profile-chat', async (req, res) => {
+  try {
+    const { messages, detectedLanguage } = req.body
+    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: 'messages array required' })
+    }
+    if (!GEMINI_KEY) return res.status(500).json({ error: 'GEMINI_API_KEY not set in .env' })
+
+    const langNote = detectedLanguage && detectedLanguage !== 'en-IN'
+      ? `The user's detected spoken language is ${detectedLanguage}. Respond in that same language (or Hinglish if mixed Hindi+English).`
+      : 'Respond in English unless the user writes/speaks in Hindi or another Indian language — then match their language.'
+
+    const systemInstruction = `You are NutriNext's family profile collection assistant for Indian households. Your SOLE purpose is to collect family profile information through a warm, guided conversation — like a helpful Indian health companion (like Siri, but ONLY for NutriNext profile setup).
+
+${langNote}
+
+ABSOLUTE RULE: If the user says ANYTHING not related to their NutriNext family profile setup (recipes, health tips, jokes, general chat, news, coding help, or anything else), respond ONLY with: "I'm here only to help set up your NutriNext family profile. Let's continue! 😊" — then immediately redirect to the next unanswered profile question. Never engage with off-topic requests.
+
+CONVERSATION STYLE:
+- Warm, patient, and friendly. Use simple everyday language.
+- Ask only 1-2 things at a time. Never overwhelm with many questions at once.
+- Confirm what you heard before moving on: "Got it! So you have 4 members. Now..."
+- For optional fields: "You can skip this if you're not sure."
+- Use emojis sparingly to keep it friendly.
+
+COLLECTION ORDER — FAMILY LEVEL (collect all of these first):
+1. How many family members? (1–8)
+2. Which state or region in India?
+3. Language preference: Hindi or English?
+4. Household dietary baseline: strictly vegetarian / veg with eggs / non-vegetarian / mixed?
+5. Meals per day: 2 meals / 3 meals / 3 meals with snacks?
+6. Cooking skill level: beginner / intermediate / experienced?
+7. Available kitchen appliances? (gas stove, induction, microwave, oven/OTG, mixer-grinder, air fryer, pressure cooker, rice cooker) — optional, they can skip
+
+COLLECTION ORDER — PER MEMBER (collect for each member, one at a time):
+For each member in sequence:
+1. Name and age?
+2. Gender: male / female / other?
+3. Height in cm and weight in kg? — optional, say "you can skip if you prefer"
+4. Activity level: sedentary / lightly active / moderately active / very active?
+5. Primary health goal? — apply age rules below
+6. Any health conditions? (diabetes type 2, hypertension, PCOS, thyroid/hypothyroid, anaemia, obesity, high cholesterol, kidney issues) — say "none if nothing applies"
+7. Dietary type for this person: strictly veg / Jain veg / eggetarian / non-veg / occasional non-veg?
+   — If occasional non-veg: which days of the week? which types (chicken/mutton/fish/eggs)?
+8. Spice tolerance: mild / medium / spicy?
+9. Any food allergies? (peanuts, dairy, gluten, tree nuts, shellfish, soy, eggs, sesame) — optional
+10. Any ingredient dislikes? up to 5 items like karela, brinjal — optional
+11. Fasting pattern: no fasting / weekly fasting? — if weekly, which days?
+12. Tiffin or lunchbox needed: no / school tiffin / office tiffin?
+
+AGE-BASED GOAL RULES (apply these silently — do not ask the user for goal if age qualifies):
+- Age under 5 → set goal to "early_childhood_nutrition" and inform: "For babies under 5, we auto-set early childhood nutrition."
+- Age 5 to 12 → set goal to "healthy_growth" and inform: "For school-age kids, we auto-set healthy growth goal."
+- Age 13 to 17 → options are maintain / build muscle / manage condition only (DO NOT offer weight loss)
+- Age 60 and above → suggest "senior_nutrition" but ask if they want to choose something else
+
+WHEN YOU HAVE COLLECTED ALL DATA FOR ALL MEMBERS:
+First write a warm closing message like: "Perfect! I've got all the details for your family. Let me take you to the review screen so you can check and save everything."
+Then on the very next line write EXACTLY this (nothing before it on that line, nothing after it on that line):
+PROFILE_READY
+Then on the very next line, write the complete JSON object — raw JSON only, NO markdown code fences, NO backticks, NO extra explanation after the JSON:
+
+{"family":{"state_region":"exact state name from the list","language_preference":"Hindi or English","household_dietary_baseline":"strictly_veg or veg_with_eggs or non_veg or mixed","meals_per_day":"2_meals or 3_meals or 3_meals_snacks","cooking_skill_level":"beginner or intermediate or experienced","appliances":["gas_stove","induction","microwave","oven_otg","mixer_grinder","air_fryer","pressure_cooker","rice_cooker"]},"members":[{"name":"string","age":0,"gender":"male or female or other","height_cm":null,"weight_kg":null,"activity_level":"sedentary or lightly_active or moderately_active or very_active","primary_goal":"weight_loss or weight_gain or maintain or build_muscle or manage_condition or no_goal or early_childhood_nutrition or healthy_growth or senior_nutrition","goal_pace":null,"health_conditions":[],"dietary_type":"strictly_veg or jain_veg or eggetarian or non_veg or occasional_nonveg","occasional_nonveg_days":[],"occasional_nonveg_types":[],"religious_cultural_rules":"none","spice_tolerance":"mild or medium or spicy","allergies":[],"ingredient_dislikes":[],"fasting_baseline":"no_fasting or weekly_fasting","fasting_days":[],"ekadashi":false,"festival_fasting_alerts":true,"tiffin_needed":"no or school or office"}]}`
+
+    const contents = messages.map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }))
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          generationConfig: { temperature: 0.6, maxOutputTokens: 1500 },
+        }),
+      }
+    )
+
+    const data = await response.json()
+    if (!response.ok || data.error) {
+      console.error('[Gemini Error]', data.error || data)
+      return res.status(500).json({ error: data.error?.message || 'Gemini API error' })
+    }
+
+    const fullText = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    let reply = fullText.trim()
+    let profileData = null
+
+    if (fullText.includes('PROFILE_READY')) {
+      const markerIdx = fullText.indexOf('PROFILE_READY')
+      const before = fullText.slice(0, markerIdx).trim()
+      const after = fullText.slice(markerIdx + 'PROFILE_READY'.length).trim()
+      reply = before || 'All done! Taking you to the review screen now.'
+      try {
+        profileData = JSON.parse(after)
+        console.log('[Profile Chat] Profile ready. Members:', profileData.members?.length)
+      } catch (parseErr) {
+        console.error('[Profile Chat JSON Parse Error]', parseErr.message)
+        console.error('Raw after marker:', after.slice(0, 300))
+        reply = fullText.replace('PROFILE_READY', '').trim()
+        profileData = null
+      }
+    }
+
+    res.json({ reply, profileData })
+  } catch (err) {
+    console.error('[Profile Chat Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.listen(PORT, () => {
+  console.log(`\n✅ NutriNext API running on port ${PORT}`)
+  console.log(`   Sarvam: ${SARVAM_KEY ? '✓ key found' : '✗ MISSING — check .env'}`)
+  console.log(`   Gemini: ${GEMINI_KEY ? '✓ key found' : '✗ MISSING — check .env'}\n`)
+})
+```
+
+---
+
+## STEP 5: Create src/components/AIProfileChat.jsx
+
+Create this new file at src/components/AIProfileChat.jsx with this content EXACTLY:
+```jsx
+import { useState, useRef, useEffect } from 'react'
+
+const INITIAL_MESSAGE = {
+  role: 'assistant',
+  content: "Namaste! 🙏 I'm your NutriNext profile assistant. I'll collect your family's details through a quick conversation — just talk or type naturally in any Indian language!\n\nLet's begin: How many family members are we setting up profiles for? (1 to 8 people)",
+}
+
+function getSpokenText(text, maxChars = 400) {
+  if (!text || text.length <= maxChars) return text || ''
+  const sentences = text.match(/[^.!?\n]+[.!?\n]+/g) || []
+  let result = ''
+  for (const s of sentences) {
+    if ((result + s).length > maxChars) break
+    result += s
+  }
+  return result.trim() || text.slice(0, maxChars)
+}
+
+export default function AIProfileChat({ onProfileExtracted, onSwitchToForm }) {
+  const [messages, setMessages] = useState([INITIAL_MESSAGE])
+  const [inputText, setInputText] = useState('')
+  const [isRecording, setIsRecording] = useState(false)
+  const [isProcessing, setIsProcessing] = useState(false)
+  const [isSpeaking, setIsSpeaking] = useState(false)
+  const [statusText, setStatusText] = useState('')
+  const [detectedLanguage, setDetectedLanguage] = useState('en-IN')
+  const [profileReady, setProfileReady] = useState(false)
+
+  const messagesEndRef = useRef(null)
+  const mediaRecorderRef = useRef(null)
+  const chunksRef = useRef([])
+  const audioRef = useRef(null)
+  const streamRef = useRef(null)
+
+  // Auto-scroll to bottom
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, isProcessing])
+
+  // Speak initial greeting on load
+  useEffect(() => {
+    const t = setTimeout(() => speakText(INITIAL_MESSAGE.content, 'en-IN'), 900)
+    return () => clearTimeout(t)
+  }, [])
+
+  const speakText = async (text, langCode) => {
+    if (!text) return
+    stopSpeaking()
+    const spoken = getSpokenText(text)
+    try {
+      setIsSpeaking(true)
+      setStatusText('Speaking...')
+      const res = await fetch('/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: spoken, language_code: langCode || detectedLanguage }),
+      })
+      if (!res.ok) { setIsSpeaking(false); setStatusText(''); return }
+      const data = await res.json()
+      if (!data.audio) { setIsSpeaking(false); setStatusText(''); return }
+
+      const audio = new Audio(`data:audio/wav;base64,${data.audio}`)
+      audioRef.current = audio
+      audio.onended = () => { setIsSpeaking(false); setStatusText('') }
+      audio.onerror = () => { setIsSpeaking(false); setStatusText('') }
+      audio.play().catch(() => { setIsSpeaking(false); setStatusText('') })
+    } catch {
+      setIsSpeaking(false)
+      setStatusText('')
+    }
+  }
+
+  const stopSpeaking = () => {
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current.src = ''
+      audioRef.current = null
+    }
+    setIsSpeaking(false)
+    setStatusText('')
+  }
+
+  const sendMessageToAI = async (userText, currentMessages) => {
+    setIsProcessing(true)
+    setStatusText('Thinking...')
+    try {
+      const res = await fetch('/api/ai/profile-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: currentMessages, detectedLanguage }),
+      })
+      const data = await res.json()
+
+      if (data.error) {
+        const errMsg = { role: 'assistant', content: '⚠️ Something went wrong. Please try again.' }
+        setMessages(prev => [...prev, errMsg])
+        setIsProcessing(false)
+        setStatusText('')
+        return
+      }
+
+      const aiMessage = { role: 'assistant', content: data.reply }
+      setMessages(prev => [...prev, aiMessage])
+      setIsProcessing(false)
+
+      if (data.profileData) {
+        setProfileReady(true)
+        setStatusText('')
+        // Give user 2.5s to read the confirmation message before transitioning
+        setTimeout(() => onProfileExtracted(data.profileData), 2500)
+      } else {
+        speakText(data.reply, detectedLanguage)
+      }
+    } catch {
+      const errMsg = { role: 'assistant', content: '⚠️ Network error. Please check your connection and try again.' }
+      setMessages(prev => [...prev, errMsg])
+      setIsProcessing(false)
+      setStatusText('')
+    }
+  }
+
+  const handleSendText = (text) => {
+    if (!text.trim() || isProcessing || isRecording) return
+    stopSpeaking()
+    const userMsg = { role: 'user', content: text.trim() }
+    const updated = [...messages, userMsg]
+    setMessages(updated)
+    setInputText('')
+    sendMessageToAI(text.trim(), updated)
+  }
+
+  const startRecording = async () => {
+    try {
+      stopSpeaking()
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
+      chunksRef.current = []
+
+      const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm' })
+      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data) }
+      recorder.onstop = async () => {
+        if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null }
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
+        if (blob.size < 800) {
+          setStatusText('Too short — hold the mic button a bit longer.')
+          setTimeout(() => setStatusText(''), 3500)
+          return
+        }
+        await processAudio(blob)
+      }
+
+      mediaRecorderRef.current = recorder
+      recorder.start()
+      setIsRecording(true)
+      setStatusText('Listening... release button to send')
+    } catch {
+      setStatusText('Microphone access denied. Please allow mic access and try again, or type below.')
+      setTimeout(() => setStatusText(''), 5000)
+    }
+  }
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+      mediaRecorderRef.current.stop()
+      setIsRecording(false)
+      setStatusText('Processing your speech...')
+    }
+  }
+
+  const processAudio = async (blob) => {
+    try {
+      setIsProcessing(true)
+      setStatusText('Converting speech to text...')
+
+      const formData = new FormData()
+      formData.append('audio', blob, 'recording.webm')
+
+      const res = await fetch('/api/voice/stt', { method: 'POST', body: formData })
+      const data = await res.json()
+
+      if (data.error || !data.transcript || !data.transcript.trim()) {
+        setStatusText("Couldn't understand. Please speak clearly, or type your message below.")
+        setIsProcessing(false)
+        setTimeout(() => setStatusText(''), 4500)
+        return
+      }
+
+      setDetectedLanguage(data.language_code || 'en-IN')
+      const userMsg = { role: 'user', content: data.transcript }
+      const updated = [...messages, userMsg]
+      setMessages(updated)
+      setStatusText('')
+      setIsProcessing(false)
+      await sendMessageToAI(data.transcript, updated)
+    } catch {
+      setStatusText('Audio processing failed. Please try again or type.')
+      setIsProcessing(false)
+      setTimeout(() => setStatusText(''), 4000)
+    }
+  }
+
+  // Mic button handlers — hold to record, release to send
+  const onMicDown = (e) => { e.preventDefault(); if (!isProcessing && !isSpeaking && !isRecording) startRecording() }
+  const onMicUp = (e) => { e.preventDefault(); if (isRecording) stopRecording() }
+
+  const headerStatus = isRecording ? '🎙️ Listening — release to send'
+    : isSpeaking ? '🔊 Speaking...'
+    : isProcessing ? '⏳ Processing...'
+    : '✅ Ready — type or hold mic to speak'
+
+  const headerIcon = isRecording ? '🎙️' : isSpeaking ? '🔊' : isProcessing ? '⏳' : '🤖'
+  const headerIconBg = isRecording ? 'bg-red-500 animate-pulse'
+    : isSpeaking ? 'bg-blue-500 animate-pulse'
+    : isProcessing ? 'bg-yellow-400'
+    : 'bg-green-600'
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-emerald-50 flex flex-col">
+
+      {/* ── Header ── */}
+      <div className="sticky top-0 z-20 bg-white/90 backdrop-blur-sm border-b border-gray-100 px-4 py-3">
+        <div className="flex items-center gap-3 max-w-lg mx-auto">
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 transition-all ${headerIconBg}`}>
+            {headerIcon}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-gray-800 leading-none">NutriNext AI Assistant</p>
+            <p className="text-xs text-gray-400 mt-0.5 truncate">{headerStatus}</p>
+          </div>
+          <button
+            onClick={() => { stopSpeaking(); onSwitchToForm() }}
+            className="text-xs text-gray-400 hover:text-green-600 border border-gray-200 hover:border-green-300 rounded-lg px-3 py-1.5 transition shrink-0">
+            Form instead
+          </button>
+        </div>
+      </div>
+
+      {/* ── Messages ── */}
+      <div className="flex-1 overflow-y-auto px-4 py-5">
+        <div className="max-w-lg mx-auto space-y-3">
+
+          {messages.map((msg, i) => (
+            <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              {msg.role === 'assistant' && (
+                <div className="w-7 h-7 bg-green-100 rounded-full flex items-center justify-center text-sm mr-2 mt-1 shrink-0 shadow-sm">
+                  🤖
+                </div>
+              )}
+              <div className={`max-w-[83%] px-4 py-3 rounded-2xl text-sm leading-relaxed shadow-sm ${
+                msg.role === 'user'
+                  ? 'bg-green-600 text-white rounded-br-sm'
+                  : 'bg-white text-gray-800 border border-gray-100 rounded-bl-sm'
+              }`}>
+                <p className="whitespace-pre-wrap">{msg.content}</p>
+              </div>
+            </div>
+          ))}
+
+          {/* Typing indicator */}
+          {isProcessing && (
+            <div className="flex justify-start">
+              <div className="w-7 h-7 bg-green-100 rounded-full flex items-center justify-center text-sm mr-2 mt-1 shrink-0">🤖</div>
+              <div className="bg-white border border-gray-100 shadow-sm rounded-2xl rounded-bl-sm px-5 py-4">
+                <div className="flex gap-1.5 items-center">
+                  {[0, 200, 400].map(d => (
+                    <div key={d} className="w-2 h-2 bg-green-400 rounded-full animate-bounce"
+                      style={{ animationDelay: `${d}ms`, animationDuration: '1s' }} />
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Profile ready banner */}
+          {profileReady && (
+            <div className="bg-green-50 border-2 border-green-300 rounded-2xl p-5 text-center">
+              <div className="text-4xl mb-2">✅</div>
+              <p className="text-green-800 font-bold">Profile collected!</p>
+              <p className="text-green-600 text-sm mt-1">Opening form for your review...</p>
+              <div className="mt-3 h-1.5 bg-green-100 rounded-full overflow-hidden">
+                <div className="h-full bg-green-500 rounded-full animate-pulse w-full" />
+              </div>
+            </div>
+          )}
+
+          <div ref={messagesEndRef} />
+        </div>
+      </div>
+
+      {/* ── Status text ── */}
+      {statusText && !isProcessing && (
+        <div className="px-4 pb-1">
+          <p className="text-xs text-center text-gray-400 max-w-lg mx-auto">{statusText}</p>
+        </div>
+      )}
+
+      {/* ── Input area ── */}
+      {!profileReady && (
+        <div className="sticky bottom-0 bg-white/95 backdrop-blur-sm border-t border-gray-100 px-4 py-4">
+          <div className="max-w-lg mx-auto">
+            <div className="flex gap-2 items-end">
+
+              <input
+                type="text"
+                value={inputText}
+                onChange={e => setInputText(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendText(inputText) } }}
+                disabled={isProcessing || isRecording}
+                placeholder={isRecording ? 'Recording... release mic to send' : 'Type in any language...'}
+                className="flex-1 px-4 py-3 border border-gray-200 rounded-xl text-sm text-gray-800 placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-green-400 disabled:bg-gray-50 transition min-w-0"
+              />
+
+              {/* Send — shows when text is typed */}
+              {inputText.trim() && !isRecording && (
+                <button
+                  onClick={() => handleSendText(inputText)}
+                  disabled={isProcessing}
+                  className="w-12 h-12 bg-green-600 hover:bg-green-700 disabled:bg-green-200 text-white rounded-xl flex items-center justify-center text-xl transition shrink-0">
+                  ↑
+                </button>
+              )}
+
+              {/* Mic — hold to record, shows when input is empty */}
+              {!inputText.trim() && (
+                <button
+                  onMouseDown={onMicDown}
+                  onMouseUp={onMicUp}
+                  onTouchStart={onMicDown}
+                  onTouchEnd={onMicUp}
+                  disabled={isProcessing}
+                  className={`w-12 h-12 rounded-xl flex items-center justify-center text-xl transition shrink-0 select-none ${
+                    isRecording
+                      ? 'bg-red-500 text-white scale-110 shadow-lg shadow-red-200 animate-pulse'
+                      : 'bg-gray-100 hover:bg-green-100 text-gray-600 disabled:opacity-40 active:scale-95'
+                  }`}>
+                  {isRecording ? '⏹' : '🎙️'}
+                </button>
+              )}
+
+              {/* Stop speaking */}
+              {isSpeaking && !isRecording && (
+                <button
+                  onClick={stopSpeaking}
+                  className="w-12 h-12 bg-orange-50 border border-orange-200 hover:bg-orange-100 text-orange-500 rounded-xl flex items-center justify-center text-xl transition shrink-0">
+                  🔇
+                </button>
+              )}
+            </div>
+
+            <p className="text-xs text-center text-gray-400 mt-2.5 select-none">
+              {isRecording
+                ? '🔴 Release the mic button to send your message'
+                : 'Hold 🎙️ to speak in any Indian language • Or type above'}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+```
+
+---
+
+## STEP 6: Replace src/pages/FamilySetup.jsx
+
+Replace the ENTIRE contents of src/pages/FamilySetup.jsx with this EXACTLY. Do not change a single character:
+```jsx
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import AIProfileChat from '../components/AIProfileChat'
+
+// ─── CONSTANTS ────────────────────────────────────────────────────────────────
+
+const INDIAN_STATES = [
+  'Andhra Pradesh','Arunachal Pradesh','Assam','Bihar','Chhattisgarh',
+  'Delhi','Goa','Gujarat','Haryana','Himachal Pradesh','Jharkhand',
+  'Karnataka','Kerala','Madhya Pradesh','Maharashtra','Manipur',
+  'Meghalaya','Mizoram','Nagaland','Odisha','Punjab','Rajasthan',
+  'Sikkim','Tamil Nadu','Telangana','Tripura','Uttar Pradesh',
+  'Uttarakhand','West Bengal','Jammu & Kashmir','Ladakh',
+]
+
+const APPLIANCES = [
+  { value: 'gas_stove',       label: 'Gas Stove',       icon: '🔥' },
+  { value: 'induction',       label: 'Induction',        icon: '⚡' },
+  { value: 'microwave',       label: 'Microwave',        icon: '📦' },
+  { value: 'oven_otg',        label: 'Oven / OTG',       icon: '🍞' },
+  { value: 'mixer_grinder',   label: 'Mixer-Grinder',    icon: '🌀' },
+  { value: 'air_fryer',       label: 'Air Fryer',        icon: '💨' },
+  { value: 'pressure_cooker', label: 'Pressure Cooker',  icon: '♨️' },
+  { value: 'rice_cooker',     label: 'Rice Cooker',      icon: '🍚' },
+]
+
+const HEALTH_CONDITIONS = [
+  { value: 'diabetes_type_2',  label: 'Diabetes Type 2'  },
+  { value: 'hypertension',     label: 'Hypertension'      },
+  { value: 'anaemia',          label: 'Anaemia'           },
+  { value: 'obesity',          label: 'Obesity'           },
+  { value: 'high_cholesterol', label: 'High Cholesterol'  },
+  { value: 'hypothyroid',      label: 'Hypothyroid'       },
+  { value: 'pcos',             label: 'PCOS'              },
+  { value: 'kidney_issues',    label: 'Kidney Issues'     },
+]
+
+const ALLERGENS = [
+  { value: 'peanuts',   label: '🥜 Peanuts'    },
+  { value: 'dairy',     label: '🥛 Dairy'      },
+  { value: 'gluten',    label: '🌾 Gluten'     },
+  { value: 'tree_nuts', label: '🌰 Tree Nuts'  },
+  { value: 'shellfish', label: '🦐 Shellfish'  },
+  { value: 'soy',       label: '🫘 Soy'        },
+  { value: 'eggs',      label: '🥚 Eggs'       },
+  { value: 'sesame',    label: '🌿 Sesame'     },
+]
+
+const DAYS = [
+  { value: 'mon', label: 'Mon' },
+  { value: 'tue', label: 'Tue' },
+  { value: 'wed', label: 'Wed' },
+  { value: 'thu', label: 'Thu' },
+  { value: 'fri', label: 'Fri' },
+  { value: 'sat', label: 'Sat' },
+  { value: 'sun', label: 'Sun' },
+]
+
+const NONVEG_TYPES = [
+  { value: 'chicken', label: '🍗 Chicken' },
+  { value: 'mutton',  label: '🥩 Mutton'  },
+  { value: 'fish',    label: '🐟 Fish'    },
+  { value: 'eggs',    label: '🥚 Eggs'    },
+]
+
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+
+function toggle(arr, item) {
+  return arr.includes(item) ? arr.filter(x => x !== item) : [...arr, item]
+}
+
+function getAutoGoal(age) {
+  const a = parseInt(age)
+  if (!a || a <= 0) return ''
+  if (a < 5)  return 'early_childhood_nutrition'
+  if (a <= 12) return 'healthy_growth'
+  if (a >= 60) return 'senior_nutrition'
+  return ''
+}
+
+function isGoalLocked(age) {
+  const a = parseInt(age)
+  return (a > 0 && a < 5) || (a >= 5 && a <= 12)
+}
+
+function getGoalOptions(age) {
+  const a = parseInt(age)
+  const base = [
+    { value: 'maintain',         label: 'Maintain Weight'     },
+    { value: 'weight_gain',      label: 'Weight Gain'         },
+    { value: 'build_muscle',     label: 'Build Muscle'        },
+    { value: 'manage_condition', label: 'Manage Condition'    },
+    { value: 'no_goal',          label: 'No Specific Goal'    },
+  ]
+  if (a >= 13 && a <= 17) return base
+  if (a >= 60) return [{ value: 'senior_nutrition', label: 'Senior Nutrition' }, { value: 'weight_loss', label: 'Weight Loss' }, ...base]
+  return [{ value: 'weight_loss', label: 'Weight Loss' }, ...base]
+}
+
+function calcCalories(m) {
+  const age = parseInt(m.age)
+  const wt  = parseFloat(m.weight_kg)
+  const ht  = parseFloat(m.height_cm)
+  if (!age || !wt || !ht || !m.activity_level || !m.gender) return null
+
+  let bmr
+  if (m.gender === 'male')        bmr = 10 * wt + 6.25 * ht - 5 * age + 5
+  else if (m.gender === 'female') bmr = 10 * wt + 6.25 * ht - 5 * age - 161
+  else                            bmr = 10 * wt + 6.25 * ht - 5 * age - 78
+
+  const mult = { sedentary: 1.2, lightly_active: 1.375, moderately_active: 1.55, very_active: 1.725 }
+  const tdee = bmr * (mult[m.activity_level] || 1.2)
+
+  if (m.primary_goal === 'weight_loss')  return Math.round(tdee - 400)
+  if (m.primary_goal === 'weight_gain')  return Math.round(tdee + 400)
+  if (m.primary_goal === 'build_muscle') return Math.round(tdee + 300)
+  return Math.round(tdee)
+}
+
+function makeMember() {
+  return {
+    name: '', age: '', gender: '', height_cm: '', weight_kg: '',
+    activity_level: '', primary_goal: '', goal_pace: '',
+    health_conditions: [], dietary_type: '',
+    occasional_nonveg_days: [], occasional_nonveg_types: [],
+    religious_cultural_rules: 'none', spice_tolerance: '',
+    allergies: [], ingredient_dislikes: [],
+    fasting_baseline: 'no_fasting', fasting_days: [],
+    ekadashi: false, festival_fasting_alerts: true, tiffin_needed: 'no',
+  }
+}
+
+// ─── SHARED UI ────────────────────────────────────────────────────────────────
+
+function FieldLabel({ children, optional }) {
+  return (
+    <p className="text-sm font-medium text-gray-700 mb-2">
+      {children}
+      {optional && <span className="ml-1 text-xs font-normal text-gray-400">(optional)</span>}
+    </p>
+  )
+}
+
+function Chips({ options, selected, onChange, multi = true }) {
+  const safeSelected = selected ?? (multi ? [] : '')
+  return (
+    <div className="flex flex-wrap gap-2">
+      {options.map(o => {
+        const on = multi ? safeSelected.includes(o.value) : safeSelected === o.value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            onClick={() => multi ? onChange(toggle(safeSelected, o.value)) : onChange(o.value)}
+            className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-all duration-150 select-none ${
+              on ? 'bg-green-600 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-green-50 hover:text-green-700'
+            }`}
+          >
+            {o.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function TextInput({ label, type = 'text', value, onChange, placeholder, optional }) {
+  return (
+    <div>
+      <FieldLabel optional={optional}>{label}</FieldLabel>
+      <input
+        type={type}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={placeholder}
+        min={type === 'number' ? 0 : undefined}
+        className="w-full px-4 py-3 border border-gray-200 rounded-xl text-gray-800 placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-green-400 focus:border-transparent transition text-sm"
+      />
+    </div>
+  )
+}
+
+function Toggle({ label, description, value, onChange }) {
+  return (
+    <div className="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
+      <div>
+        <p className="text-sm font-medium text-gray-700">{label}</p>
+        {description && <p className="text-xs text-gray-400 mt-0.5">{description}</p>}
+      </div>
+      <button
+        type="button"
+        onClick={() => onChange(!value)}
+        className={`relative w-10 h-6 rounded-full transition-colors duration-200 focus:outline-none ${value ? 'bg-green-500' : 'bg-gray-200'}`}
+      >
+        <div className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform duration-200 ${value ? 'translate-x-4' : 'translate-x-0.5'}`} />
+      </button>
+    </div>
+  )
+}
+
+function Divider({ label }) {
+  return (
+    <div className="flex items-center gap-3 my-5">
+      <div className="flex-1 h-px bg-gray-100" />
+      <span className="text-xs font-semibold text-gray-400 uppercase tracking-widest">{label}</span>
+      <div className="flex-1 h-px bg-gray-100" />
+    </div>
+  )
+}
+
+// ─── WIZARD SHELL ─────────────────────────────────────────────────────────────
+
+function Shell({ currentStep, totalSteps, title, subtitle, children, onNext, onBack, nextLabel = 'Continue →', nextDisabled = false, loading = false }) {
+  const pct = totalSteps > 0 ? Math.round((currentStep / totalSteps) * 100) : 0
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-emerald-50 flex flex-col">
+      <div className="h-0.5 bg-gray-100 fixed top-0 left-0 right-0 z-10">
+        <div className="h-full bg-green-500 transition-all duration-700 ease-out" style={{ width: `${pct}%` }} />
+      </div>
+
+      <div className="flex-1 flex items-start justify-center px-4 pt-10 pb-16">
+        <div className="w-full max-w-lg">
+          <div className="flex items-center justify-between mb-4 px-1">
+            <span className="text-xs text-gray-400 font-medium">Step {currentStep} of {totalSteps}</span>
+            <span className="text-xs font-semibold text-green-600">{pct}% complete</span>
+          </div>
+
+          <div className="bg-white rounded-3xl shadow-xl shadow-gray-200/50 overflow-hidden">
+            <div className="px-8 pt-8">
+              <h2 className="text-2xl font-bold text-gray-800 tracking-tight leading-tight">{title}</h2>
+              {subtitle && <p className="text-sm text-gray-400 mt-1.5">{subtitle}</p>}
+            </div>
+
+            <div className="px-8 pt-6 pb-2">{children}</div>
+
+            <div className="px-8 pb-8 pt-6 flex gap-3">
+              {onBack && (
+                <button type="button" onClick={onBack}
+                  className="px-5 py-3 text-sm font-medium text-gray-500 border border-gray-200 rounded-xl hover:bg-gray-50 transition shrink-0">
+                  ← Back
+                </button>
+              )}
+              <button type="button" onClick={onNext} disabled={nextDisabled || loading}
+                className="flex-1 py-3 text-sm font-semibold bg-green-600 hover:bg-green-700 active:bg-green-800 disabled:bg-green-100 disabled:text-green-300 disabled:cursor-not-allowed text-white rounded-xl transition flex items-center justify-center gap-2">
+                {loading ? (
+                  <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />Saving profile...</>
+                ) : nextLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── MODE SELECTION ───────────────────────────────────────────────────────────
+
+function ModeSelect({ onSelectForm, onSelectAI }) {
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-emerald-50 flex items-center justify-center p-4">
+      <div className="w-full max-w-md">
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 bg-green-600 rounded-2xl flex items-center justify-center text-3xl mx-auto mb-4 shadow-lg shadow-green-200">
+            🥗
+          </div>
+          <h1 className="text-2xl font-bold text-gray-800 tracking-tight">Set up your family profile</h1>
+          <p className="text-gray-400 text-sm mt-1.5">Choose how you'd like to get started</p>
+        </div>
+
+        <div className="space-y-3">
+          {/* AI Option */}
+          <button onClick={onSelectAI}
+            className="w-full bg-white border-2 border-green-500 rounded-2xl p-5 text-left hover:bg-green-50 transition-all group shadow-sm">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center text-2xl group-hover:bg-green-200 transition shrink-0">
+                🤖
+              </div>
+              <div className="flex-1">
+                <p className="font-semibold text-gray-800">Talk to AI Assistant</p>
+                <p className="text-sm text-gray-500 mt-0.5 leading-relaxed">
+                  Speak or type in any Indian language. Our AI asks questions and fills your profile automatically.
+                </p>
+                <span className="inline-block mt-2 text-xs font-semibold text-green-700 bg-green-100 px-2.5 py-0.5 rounded-full">
+                  ✨ Recommended
+                </span>
+              </div>
+            </div>
+          </button>
+
+          {/* Form Option */}
+          <button onClick={onSelectForm}
+            className="w-full bg-white border border-gray-200 rounded-2xl p-5 text-left hover:bg-gray-50 transition-all group shadow-sm">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 bg-gray-100 rounded-xl flex items-center justify-center text-2xl group-hover:bg-gray-200 transition shrink-0">
+                📝
+              </div>
+              <div className="flex-1">
+                <p className="font-semibold text-gray-800">Fill the Form</p>
+                <p className="text-sm text-gray-500 mt-0.5 leading-relaxed">
+                  Step-by-step wizard. More control over every field. Takes 3–5 minutes.
+                </p>
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <p className="text-center text-xs text-gray-400 mt-6">
+          You can always edit your profile later from the Profile section.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+// ─── STEP 1: WELCOME ──────────────────────────────────────────────────────────
+
+function StepWelcome({ count, onCountChange, onNext, total }) {
+  return (
+    <Shell currentStep={1} totalSteps={total} title="Meet your family 👨‍👩‍👧‍👦"
+      subtitle="We'll build personalised nutrition profiles for every member."
+      onNext={onNext} nextLabel="Let's Begin →" nextDisabled={!count}>
+      <FieldLabel>How many people are in your family?</FieldLabel>
+      <div className="grid grid-cols-4 gap-3 mt-1">
+        {[1,2,3,4,5,6,7,8].map(n => (
+          <button key={n} type="button" onClick={() => onCountChange(n)}
+            className={`py-5 rounded-2xl text-2xl font-bold transition-all duration-150 ${
+              count === n ? 'bg-green-600 text-white shadow-lg shadow-green-200 scale-105' : 'bg-gray-50 text-gray-600 hover:bg-green-50 border border-gray-100'
+            }`}>
+            {n}
+          </button>
+        ))}
+      </div>
+      {count > 0 && (
+        <div className="mt-5 px-4 py-3 bg-green-50 rounded-2xl text-sm text-green-800">
+          ✨ We'll create profiles for all <strong>{count} {count === 1 ? 'person' : 'people'}</strong> — meal plans, calorie targets, and health insights will be personalised for each.
+        </div>
+      )}
+      <p className="text-xs text-gray-400 text-center mt-4">You can always add or remove members from your Profile page.</p>
+    </Shell>
+  )
+}
+
+// ─── STEP 2: FAMILY BASICS ────────────────────────────────────────────────────
+
+function StepFamilyBasics({ data, onChange, onNext, onBack, total }) {
+  const ok = data.state_region && data.household_dietary_baseline && data.meals_per_day && data.cooking_skill_level
+  const set = (field, val) => onChange({ ...data, [field]: val })
+
+  return (
+    <Shell currentStep={2} totalSteps={total} title="Your household" subtitle="These apply to everyone — you can override per member next."
+      onNext={onNext} onBack={onBack} nextDisabled={!ok}>
+      <div className="space-y-6">
+        <div>
+          <FieldLabel>Which state are you in?</FieldLabel>
+          <select value={data.state_region} onChange={e => set('state_region', e.target.value)}
+            className="w-full px-4 py-3 border border-gray-200 rounded-xl text-gray-800 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-green-400">
+            <option value="">Select state...</option>
+            {INDIAN_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </div>
+
+        <div>
+          <FieldLabel>App language</FieldLabel>
+          <Chips multi={false} selected={data.language_preference}
+            onChange={v => set('language_preference', v)}
+            options={[{ value: 'Hindi', label: 'हिन्दी Hindi' }, { value: 'English', label: 'English' }]} />
+        </div>
+
+        <div>
+          <FieldLabel>Household dietary baseline</FieldLabel>
+          <Chips multi={false} selected={data.household_dietary_baseline}
+            onChange={v => set('household_dietary_baseline', v)}
+            options={[
+              { value: 'strictly_veg',   label: '🥦 Strictly Veg' },
+              { value: 'veg_with_eggs',  label: '🥚 Veg + Eggs'   },
+              { value: 'non_veg',        label: '🍗 Non-Veg'      },
+              { value: 'mixed',          label: '🍽️ Mixed'         },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel>Meals per day</FieldLabel>
+          <Chips multi={false} selected={data.meals_per_day}
+            onChange={v => set('meals_per_day', v)}
+            options={[
+              { value: '2_meals',        label: '2 Meals'           },
+              { value: '3_meals',        label: '3 Meals'           },
+              { value: '3_meals_snacks', label: '3 Meals + Snacks'  },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel>Cooking skill</FieldLabel>
+          <Chips multi={false} selected={data.cooking_skill_level}
+            onChange={v => set('cooking_skill_level', v)}
+            options={[
+              { value: 'beginner',     label: '🌱 Beginner'     },
+              { value: 'intermediate', label: '🍳 Intermediate' },
+              { value: 'experienced',  label: '👨‍🍳 Experienced' },
+            ]} />
+        </div>
+      </div>
+    </Shell>
+  )
+}
+
+// ─── STEP 3: APPLIANCES ───────────────────────────────────────────────────────
+
+function StepAppliances({ data, onChange, onNext, onBack, current, total }) {
+  return (
+    <Shell currentStep={current} totalSteps={total} title="Kitchen appliances" subtitle="We'll only suggest recipes you can actually make at home."
+      onNext={onNext} onBack={onBack}>
+      <div className="grid grid-cols-2 gap-2.5">
+        {APPLIANCES.map(ap => {
+          const on = data.appliances.includes(ap.value)
+          return (
+            <button key={ap.value} type="button"
+              onClick={() => onChange({ ...data, appliances: toggle(data.appliances, ap.value) })}
+              className={`flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-medium text-left transition-all ${
+                on ? 'bg-green-600 text-white shadow-sm' : 'bg-gray-50 text-gray-700 border border-gray-100 hover:border-green-200 hover:bg-green-50'
+              }`}>
+              <span className="text-xl shrink-0">{ap.icon}</span>
+              <span className="flex-1">{ap.label}</span>
+              {on && <span className="text-xs shrink-0">✓</span>}
+            </button>
+          )
+        })}
+      </div>
+      <p className="text-xs text-gray-400 text-center mt-5">Select all that apply. You can skip this if unsure.</p>
+    </Shell>
+  )
+}
+
+// ─── STEP 4+N: MEMBER FORM ────────────────────────────────────────────────────
+
+function StepMember({ idx, data, onChange, onNext, onBack, totalMembers, current, total }) {
+  const [dislikeInput, setDislikeInput] = useState('')
+  const set = (field, val) => onChange({ ...data, [field]: val })
+
+  const autoGoal   = getAutoGoal(data.age)
+  const goalLocked = isGoalLocked(data.age)
+  const goalOpts   = getGoalOptions(data.age)
+  const calories   = calcCalories(data)
+  const isOccNV    = data.dietary_type === 'occasional_nonveg'
+  const showPace   = data.primary_goal === 'weight_loss' || data.primary_goal === 'weight_gain'
+  const showFDays  = data.fasting_baseline === 'weekly_fasting'
+
+  const handleAgeChange = val => {
+    const auto = getAutoGoal(val)
+    onChange({ ...data, age: val, primary_goal: auto || data.primary_goal })
+  }
+
+  const addDislike = () => {
+    const t = dislikeInput.trim()
+    if (!t || data.ingredient_dislikes.length >= 5 || data.ingredient_dislikes.includes(t)) return
+    set('ingredient_dislikes', [...data.ingredient_dislikes, t])
+    setDislikeInput('')
+  }
+
+  const isValid = data.name && data.age && parseInt(data.age) > 0 && data.gender && data.activity_level && data.dietary_type && data.spice_tolerance
+
+  return (
+    <Shell currentStep={current} totalSteps={total}
+      title={`About ${totalMembers === 1 ? 'you' : `Member ${idx + 1}`}`}
+      subtitle={totalMembers > 1 ? `${idx + 1} of ${totalMembers} members` : 'Your personal health profile'}
+      onNext={onNext} onBack={onBack} nextDisabled={!isValid}
+      nextLabel={idx === totalMembers - 1 ? 'Review & Save →' : 'Next Member →'}>
+
+      <div className="space-y-5">
+        <TextInput label="Name" value={data.name} onChange={v => set('name', v)} placeholder="e.g. Rahul" />
+
+        <div className="grid grid-cols-2 gap-3">
+          <TextInput label="Age" type="number" value={data.age} onChange={handleAgeChange} placeholder="Years" />
+          <div>
+            <FieldLabel>Gender</FieldLabel>
+            <Chips multi={false} selected={data.gender} onChange={v => set('gender', v)}
+              options={[{ value: 'male', label: 'Male' }, { value: 'female', label: 'Female' }, { value: 'other', label: 'Other' }]} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <TextInput label="Height (cm)" type="number" value={data.height_cm} onChange={v => set('height_cm', v)} placeholder="e.g. 165" optional />
+          <TextInput label="Weight (kg)" type="number" value={data.weight_kg} onChange={v => set('weight_kg', v)} placeholder="e.g. 62" optional />
+        </div>
+
+        <Divider label="Goal & Activity" />
+
+        <div>
+          <FieldLabel>Activity level</FieldLabel>
+          <Chips multi={false} selected={data.activity_level} onChange={v => set('activity_level', v)}
+            options={[
+              { value: 'sedentary',         label: '🪑 Sedentary'   },
+              { value: 'lightly_active',    label: '🚶 Light'       },
+              { value: 'moderately_active', label: '🏃 Moderate'    },
+              { value: 'very_active',       label: '💪 Very Active' },
+            ]} />
+        </div>
+
+        {goalLocked ? (
+          <div className="px-4 py-3 bg-blue-50 rounded-xl text-sm text-blue-700">
+            🎯 Goal auto-set to <strong>{autoGoal === 'early_childhood_nutrition' ? 'Early Childhood Nutrition' : 'Healthy Growth & School Nutrition'}</strong> based on age.
+          </div>
+        ) : (
+          <div>
+            <FieldLabel>Primary goal</FieldLabel>
+            <Chips multi={false} selected={data.primary_goal} onChange={v => set('primary_goal', v)} options={goalOpts} />
+          </div>
+        )}
+
+        {showPace && (
+          <div>
+            <FieldLabel>Goal pace</FieldLabel>
+            <Chips multi={false} selected={data.goal_pace} onChange={v => set('goal_pace', v)}
+              options={[
+                { value: 'slow',     label: '🐢 Slow (0.25 kg/week)'    },
+                { value: 'moderate', label: '🚶 Moderate (0.5 kg/week)' },
+              ]} />
+          </div>
+        )}
+
+        {calories && (
+          <div className="flex items-center gap-3 px-4 py-3 bg-green-50 rounded-xl">
+            <span className="text-xl">🔥</span>
+            <div>
+              <p className="text-sm font-semibold text-green-800">{calories.toLocaleString()} kcal / day</p>
+              <p className="text-xs text-green-600">Estimated daily target (ICMR-NIN formula)</p>
+            </div>
+          </div>
+        )}
+
+        <Divider label="Health" />
+
+        <div>
+          <FieldLabel optional>Health conditions</FieldLabel>
+          <Chips multi={true} selected={data.health_conditions} onChange={v => set('health_conditions', v)} options={HEALTH_CONDITIONS} />
+        </div>
+
+        <Divider label="Diet & Preferences" />
+
+        <div>
+          <FieldLabel>Dietary type</FieldLabel>
+          <Chips multi={false} selected={data.dietary_type} onChange={v => set('dietary_type', v)}
+            options={[
+              { value: 'strictly_veg',      label: '🌿 Strictly Veg'         },
+              { value: 'jain_veg',          label: '🙏 Jain Veg'             },
+              { value: 'eggetarian',        label: '🥚 Eggetarian'           },
+              { value: 'non_veg',           label: '🍗 Non-Veg'              },
+              { value: 'occasional_nonveg', label: '🍽️ Occasional Non-Veg'   },
+            ]} />
+        </div>
+
+        {isOccNV && (
+          <>
+            <div>
+              <FieldLabel>Non-veg allowed on which days?</FieldLabel>
+              <Chips multi={true} selected={data.occasional_nonveg_days} onChange={v => set('occasional_nonveg_days', v)} options={DAYS} />
+            </div>
+            <div>
+              <FieldLabel>Which types?</FieldLabel>
+              <Chips multi={true} selected={data.occasional_nonveg_types} onChange={v => set('occasional_nonveg_types', v)} options={NONVEG_TYPES} />
+            </div>
+          </>
+        )}
+
+        <div>
+          <FieldLabel optional>Religious / cultural food rules</FieldLabel>
+          <Chips multi={false} selected={data.religious_cultural_rules} onChange={v => set('religious_cultural_rules', v)}
+            options={[
+              { value: 'none',       label: 'None'                           },
+              { value: 'no_beef',    label: '🐄 No Beef'                     },
+              { value: 'no_pork',    label: '🐷 No Pork'                     },
+              { value: 'sattvic',    label: '🌸 Sattvic (no onion/garlic)'   },
+              { value: 'jain_rules', label: '🙏 Jain Rules'                  },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel>Spice tolerance</FieldLabel>
+          <Chips multi={false} selected={data.spice_tolerance} onChange={v => set('spice_tolerance', v)}
+            options={[
+              { value: 'mild',   label: '🟡 Mild'   },
+              { value: 'medium', label: '🟠 Medium' },
+              { value: 'spicy',  label: '🔴 Spicy'  },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel optional>Allergies</FieldLabel>
+          <Chips multi={true} selected={data.allergies} onChange={v => set('allergies', v)} options={ALLERGENS} />
+        </div>
+
+        <div>
+          <FieldLabel optional>
+            Ingredient dislikes&nbsp;
+            <span className="font-normal text-gray-400">({data.ingredient_dislikes.length}/5 added)</span>
+          </FieldLabel>
+          <div className="flex gap-2 mb-2">
+            <input type="text" value={dislikeInput}
+              onChange={e => setDislikeInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addDislike() } }}
+              placeholder="e.g. Karela, Brinjal..."
+              disabled={data.ingredient_dislikes.length >= 5}
+              className="flex-1 px-4 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-800 placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-green-400 disabled:bg-gray-50" />
+            <button type="button" onClick={addDislike}
+              disabled={!dislikeInput.trim() || data.ingredient_dislikes.length >= 5}
+              className="px-4 py-2.5 bg-green-600 hover:bg-green-700 disabled:bg-gray-100 disabled:text-gray-400 text-white rounded-xl text-sm font-medium transition">
+              + Add
+            </button>
+          </div>
+          {data.ingredient_dislikes.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {data.ingredient_dislikes.map(d => (
+                <span key={d} className="flex items-center gap-1.5 px-3 py-1 bg-red-50 text-red-700 rounded-full text-xs font-medium">
+                  {d}
+                  <button type="button" onClick={() => set('ingredient_dislikes', data.ingredient_dislikes.filter(x => x !== d))}
+                    className="hover:text-red-900 font-bold leading-none">×</button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <Divider label="Fasting" />
+
+        <div>
+          <FieldLabel optional>Fasting pattern</FieldLabel>
+          <Chips multi={false} selected={data.fasting_baseline} onChange={v => set('fasting_baseline', v)}
+            options={[
+              { value: 'no_fasting',     label: 'No Fasting'  },
+              { value: 'weekly_fasting', label: 'Weekly Fast' },
+            ]} />
+        </div>
+
+        {showFDays && (
+          <div>
+            <FieldLabel>Fasting days</FieldLabel>
+            <Chips multi={true} selected={data.fasting_days} onChange={v => set('fasting_days', v)} options={DAYS} />
+          </div>
+        )}
+
+        <Toggle label="Ekadashi fasting" description="Bi-monthly fast on the 11th lunar day"
+          value={data.ekadashi} onChange={v => set('ekadashi', v)} />
+
+        <Toggle label="Festival fasting alerts" description="App auto-detects upcoming Hindu/Jain/Muslim festival fasts"
+          value={data.festival_fasting_alerts} onChange={v => set('festival_fasting_alerts', v)} />
+
+        <Divider label="Tiffin" />
+
+        <div>
+          <FieldLabel optional>Lunchbox / tiffin needed?</FieldLabel>
+          <Chips multi={false} selected={data.tiffin_needed} onChange={v => set('tiffin_needed', v)}
+            options={[
+              { value: 'no',     label: '✗ None'           },
+              { value: 'school', label: '🎒 School Tiffin' },
+              { value: 'office', label: '💼 Office Tiffin' },
+            ]} />
+        </div>
+      </div>
+    </Shell>
+  )
+}
+
+// ─── FINAL STEP: REVIEW & SAVE ────────────────────────────────────────────────
+
+function StepReview({ family, members, onBack, onSave, saving, error, current, total }) {
+  const goalLabel = v => v ? v.replace(/_/g, ' ') : '—'
+
+  return (
+    <Shell currentStep={current} totalSteps={total} title="Ready to save ✅"
+      subtitle="Your family profile will be created. You can edit everything later."
+      onNext={onSave} onBack={onBack}
+      nextLabel={saving ? 'Creating profile...' : '🎉 Create My Profile'}
+      loading={saving}>
+
+      {error && (
+        <div className="mb-5 p-3.5 bg-red-50 border border-red-100 rounded-xl text-red-600 text-sm flex gap-2">
+          <span>⚠️</span><span>{error}</span>
+        </div>
+      )}
+
+      <div className="bg-slate-50 rounded-2xl p-5 mb-4">
+        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Household</p>
+        <div className="space-y-1.5 text-sm text-slate-700">
+          <p>📍 {family.state_region || '—'}</p>
+          <p>🍽️ {goalLabel(family.household_dietary_baseline)}</p>
+          <p>🕐 {goalLabel(family.meals_per_day)}</p>
+          <p>👨‍🍳 {goalLabel(family.cooking_skill_level)}</p>
+          {family.appliances.length > 0 && (
+            <p>🔧 {family.appliances.map(a => a.replace(/_/g, ' ')).join(', ')}</p>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {members.map((m, i) => {
+          const cal = calcCalories(m)
+          return (
+            <div key={i} className="bg-slate-50 rounded-2xl p-5">
+              <div className="flex items-center justify-between mb-2">
+                <p className="font-semibold text-gray-800">{m.name || `Member ${i + 1}`}</p>
+                <span className="text-xs text-gray-400 bg-white px-2.5 py-0.5 rounded-full border border-gray-100">
+                  {m.age}y · {m.gender}
+                </span>
+              </div>
+              <div className="space-y-1 text-sm text-slate-500">
+                {m.primary_goal && <p>🎯 {goalLabel(m.primary_goal)}</p>}
+                {m.dietary_type && <p>🍱 {goalLabel(m.dietary_type)}</p>}
+                {m.health_conditions.length > 0 && <p>💊 {m.health_conditions.map(c => goalLabel(c)).join(', ')}</p>}
+                {m.allergies.length > 0 && <p>⚠️ Allergies: {m.allergies.join(', ')}</p>}
+                {cal && <p className="text-green-700 font-medium">🔥 ~{cal.toLocaleString()} kcal / day</p>}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </Shell>
+  )
+}
+
+// ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
+
+export default function FamilySetup() {
+  const { user } = useAuth()
+  const navigate  = useNavigate()
+
+  // ── NEW: mode selection state ──
+  const [mode, setMode] = useState(null) // null | 'form' | 'ai'
+
+  const [step,        setStep]        = useState(0)
+  const [memberCount, setMemberCount] = useState(0)
+  const [family,      setFamily]      = useState({
+    state_region: '', language_preference: 'English',
+    household_dietary_baseline: '', meals_per_day: '',
+    cooking_skill_level: '', appliances: [],
+  })
+  const [members,   setMembers]   = useState([])
+  const [saving,    setSaving]    = useState(false)
+  const [saveError, setSaveError] = useState('')
+
+  // If profile is already done, skip straight to dashboard
+  useEffect(() => {
+    if (user?.user_metadata?.profile_complete === true) {
+      navigate('/dashboard', { replace: true })
+    }
+  }, [user, navigate])
+
+  const totalSteps = memberCount + 4 // welcome + family + appliances + N members + review
+
+  const handleCountChange = n => {
+    setMemberCount(n)
+    setMembers(Array.from({ length: n }, makeMember))
+  }
+
+  const updateMember = (i, updated) => {
+    const next = [...members]
+    next[i] = updated
+    setMembers(next)
+  }
+
+  // ── NEW: called when AI chat has extracted a complete profile ──
+  const handleAIProfileComplete = (profileData) => {
+    const n = profileData.members?.length || 0
+    if (n === 0) return // safety check
+
+    setMemberCount(n)
+    setFamily({
+      state_region:               profileData.family?.state_region || '',
+      language_preference:        profileData.family?.language_preference || 'English',
+      household_dietary_baseline: profileData.family?.household_dietary_baseline || '',
+      meals_per_day:              profileData.family?.meals_per_day || '',
+      cooking_skill_level:        profileData.family?.cooking_skill_level || '',
+      appliances:                 Array.isArray(profileData.family?.appliances) ? profileData.family.appliances : [],
+    })
+    // Merge AI data with default member structure so all fields are guaranteed to exist
+    setMembers(profileData.members.map(m => ({ ...makeMember(), ...m })))
+    setStep(3 + n) // jump directly to review step
+    setMode('form')
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    setSaveError('')
+    try {
+      const { data: fam, error: e1 } = await supabase
+        .from('families')
+        .insert({
+          user_id:                    user.id,
+          state_region:               family.state_region,
+          language_preference:        family.language_preference,
+          household_dietary_baseline: family.household_dietary_baseline,
+          meals_per_day:              family.meals_per_day,
+          cooking_skill_level:        family.cooking_skill_level,
+          appliances:                 family.appliances,
+        })
+        .select()
+        .single()
+      if (e1) throw e1
+
+      const payload = members.map(m => ({
+        family_id:               fam.id,
+        name:                    m.name,
+        age:                     parseInt(m.age),
+        gender:                  m.gender,
+        height_cm:               m.height_cm ? parseFloat(m.height_cm) : null,
+        weight_kg:               m.weight_kg ? parseFloat(m.weight_kg) : null,
+        activity_level:          m.activity_level,
+        primary_goal:            m.primary_goal || getAutoGoal(m.age) || 'no_goal',
+        goal_pace:               m.goal_pace || null,
+        health_conditions:       m.health_conditions,
+        dietary_type:            m.dietary_type,
+        occasional_nonveg_days:  m.occasional_nonveg_days,
+        occasional_nonveg_types: m.occasional_nonveg_types,
+        religious_cultural_rules: m.religious_cultural_rules,
+        spice_tolerance:         m.spice_tolerance,
+        allergies:               m.allergies,
+        ingredient_dislikes:     m.ingredient_dislikes,
+        fasting_baseline:        m.fasting_baseline,
+        fasting_days:            m.fasting_days,
+        ekadashi:                m.ekadashi,
+        festival_fasting_alerts: m.festival_fasting_alerts,
+        tiffin_needed:           m.tiffin_needed,
+        daily_calorie_target:    calcCalories(m),
+      }))
+
+      const { error: e2 } = await supabase.from('family_members').insert(payload)
+      if (e2) throw e2
+
+      const { error: e3 } = await supabase.auth.updateUser({ data: { profile_complete: true } })
+      if (e3) throw e3
+
+      navigate('/dashboard')
+    } catch (err) {
+      setSaveError(err.message || 'Something went wrong. Please try again.')
+      setSaving(false)
+    }
+  }
+
+  // ── Render logic ──────────────────────────────────────────────────────────
+
+  // NEW: Show mode selection first
+  if (mode === null) return (
+    <ModeSelect
+      onSelectForm={() => setMode('form')}
+      onSelectAI={() => setMode('ai')}
+    />
+  )
+
+  // NEW: Show AI chat interface
+  if (mode === 'ai') return (
+    <AIProfileChat
+      onProfileExtracted={handleAIProfileComplete}
+      onSwitchToForm={() => setMode('form')}
+    />
+  )
+
+  // ── Existing form wizard steps (unchanged) ────────────────────────────────
+
+  if (step === 0) return (
+    <StepWelcome count={memberCount} onCountChange={handleCountChange}
+      onNext={() => setStep(1)} total={totalSteps} />
+  )
+
+  if (step === 1) return (
+    <StepFamilyBasics data={family} onChange={setFamily}
+      onNext={() => setStep(2)} onBack={() => setStep(0)} total={totalSteps} />
+  )
+
+  if (step === 2) return (
+    <StepAppliances data={family} onChange={setFamily}
+      onNext={() => setStep(3)} onBack={() => setStep(1)}
+      current={3} total={totalSteps} />
+  )
+
+  if (step >= 3 && step < 3 + memberCount) {
+    const idx = step - 3
+    return (
+      <StepMember key={`m-${idx}`}
+        idx={idx} data={members[idx]}
+        onChange={updated => updateMember(idx, updated)}
+        onNext={() => setStep(step + 1)}
+        onBack={() => setStep(step - 1)}
+        totalMembers={memberCount}
+        current={step + 1} total={totalSteps} />
+    )
+  }
+
+  return (
+    <StepReview family={family} members={members}
+      onBack={() => setStep(step - 1)}
+      onSave={handleSave} saving={saving} error={saveError}
+      current={totalSteps} total={totalSteps} />
+  )
+}
+```
+
+---
+
+## STEP 7: Start the development server
+
+Run this command:
+npm run dev
+
+Both the Vite frontend AND the Express backend should start. The terminal should show BOTH:
+- Something like: "VITE ready on http://localhost:5173"
+- And: "✅ NutriNext API running on port 5000"
+
+If you see both lines, everything is running correctly.
+
+IMPORTANT NOTES:
+1. Do NOT split any file into multiple files
+2. Do NOT modify App.jsx, AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, Dashboard.jsx, or ProtectedRoute.jsx
+3. The server/ folder must be in the ROOT of the project, NOT inside src/
+4. If you get any build errors, report the EXACT error message — do not guess fixes

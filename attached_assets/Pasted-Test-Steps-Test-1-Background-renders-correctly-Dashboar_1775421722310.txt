@@ -1,0 +1,31 @@
+Test Steps
+Test 1 — Background renders correctly
+Dashboard loads. Behind all cards you should see a soft gradient from light mint → sky blue with 3 soft glowing circle blobs (top-left green, right-center cyan, bottom-left mint). No solid flat background anywhere.
+PASS ✅ / FAIL ❌
+Test 2 — No emoji icons anywhere
+Scan the entire page. There must be zero emoji icons (no 🏠 🍽️ 💬 🛒 etc). All icons must be thin-line Lucide icons. Emojis may only appear in data (e.g., a member's name), never as UI icons.
+PASS ✅ / FAIL ❌
+Test 3 — Cards look frosted glass
+Each card should appear as a semi-transparent white panel with a subtle white border, blurring the mesh gradient behind it. They should NOT look like solid white boxes.
+PASS ✅ / FAIL ❌
+Test 4 — Greeting has gradient text
+Your name in the greeting ("Good morning, [Name]") — the name line must render with a green-to-cyan gradient fill, not plain black text.
+PASS ✅ / FAIL ❌
+Test 5 — Harmony ring animates on load
+The circular ring starts at 0 and the center counter counts up to the score number over ~1.4 seconds with a smooth ease. (With no plan — shows a Shield icon and "Not Yet" text.)
+PASS ✅ / FAIL ❌
+Test 6 — Cards fade-up on load with stagger
+Each section (greeting, stats, harmony card, members, actions, this week, clinical) should appear with a gentle upward fade-in, each one slightly delayed from the previous. Not all appearing at once.
+PASS ✅ / FAIL ❌
+Test 7 — Bottom nav is a floating pill
+Navigation is NOT a full-width bar glued to the very bottom edge. It's a floating dark frosted-glass pill centered at the bottom with visible gap around it. Active tab has a green background badge.
+PASS ✅ / FAIL ❌
+Test 8 — Member cards snap-scroll horizontally
+Swipe or scroll the member row. Cards should snap cleanly to position (one card at a time). No scrollbar visible. Each card has a frosted glass style matching the rest of the page.
+PASS ✅ / FAIL ❌
+Test 9 — Quick Action buttons have hover scale
+Hover over any Quick Action button (on desktop). It should scale up ~4% and deepen its shadow smoothly. The disabled Grocery button should appear at 40% opacity and NOT scale on hover.
+PASS ✅ / FAIL ❌
+Test 10 — Clinical Insights dark card contrasts correctly
+The Clinical Insights card at the bottom must be the only dark panel on the page (dark slate background). It should clearly contrast against the light frosted cards above it. Hovering it scales it up slightly.
+PASS ✅ / FAIL ❌3 / 3

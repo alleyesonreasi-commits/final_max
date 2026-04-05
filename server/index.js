@@ -1,0 +1,233 @@
+const express = require('express')
+const cors = require('cors')
+const multer = require('multer')
+const fetch = require('node-fetch')
+const FormData = require('form-data')
+require('dotenv').config()
+
+const app = express()
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } })
+
+app.use(cors())
+app.use(express.json({ limit: '5mb' }))
+
+const SARVAM_KEY = process.env.SARVAM_API_KEY
+const GEMINI_KEY = process.env.GEMINI_API_KEY
+const PORT = process.env.API_PORT || 3001
+
+// ── HEALTH CHECK ──────────────────────────────────────────────────────────────
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    sarvam: SARVAM_KEY ? 'configured' : 'MISSING',
+    gemini: GEMINI_KEY ? 'configured' : 'MISSING',
+  })
+})
+
+// ── SPEECH TO TEXT ────────────────────────────────────────────────────────────
+app.post('/api/voice/stt', upload.single('audio'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No audio file received' })
+    if (!SARVAM_KEY) return res.status(500).json({ error: 'SARVAM_API_KEY not set in .env' })
+
+    const formData = new FormData()
+    formData.append('file', req.file.buffer, {
+      filename: 'recording.webm',
+      contentType: req.file.mimetype || 'audio/webm',
+      knownLength: req.file.buffer.length,
+    })
+    formData.append('model', 'saaras:v2')
+    const clientLang = req.body?.language || (req.file && req.body?.language)
+    formData.append('language_code', clientLang || 'unknown')
+
+    const response = await fetch('https://api.sarvam.ai/speech-to-text-translate', {
+      method: 'POST',
+      headers: { 'api-subscription-key': SARVAM_KEY, ...formData.getHeaders() },
+      body: formData,
+    })
+
+    const data = await response.json()
+    if (!response.ok) {
+      console.error('[STT Error]', data)
+      return res.status(response.status).json({ error: data.message || 'Sarvam STT failed' })
+    }
+
+    console.log(`[STT] "${data.transcript}" | lang: ${data.language_code}`)
+    res.json({ transcript: data.transcript || '', language_code: data.language_code || 'en-IN' })
+  } catch (err) {
+    console.error('[STT Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── TEXT TO SPEECH ────────────────────────────────────────────────────────────
+app.post('/api/voice/tts', async (req, res) => {
+  try {
+    const { text, language_code } = req.body
+    if (!text || !text.trim()) return res.status(400).json({ error: 'No text provided' })
+    if (!SARVAM_KEY) return res.status(500).json({ error: 'SARVAM_API_KEY not set in .env' })
+
+    const supported = ['hi-IN','bn-IN','ta-IN','te-IN','mr-IN','gu-IN','kn-IN','ml-IN','pa-IN','or-IN','en-IN']
+    const targetLang = supported.includes(language_code) ? language_code : 'en-IN'
+    const truncated = text.trim().slice(0, 500)
+
+    const response = await fetch('https://api.sarvam.ai/text-to-speech', {
+      method: 'POST',
+      headers: { 'api-subscription-key': SARVAM_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inputs: [truncated],
+        target_language_code: targetLang,
+        speaker: 'anushka',
+        pitch: 0,
+        pace: 1.0,
+        loudness: 1.5,
+        speech_sample_rate: 22050,
+        enable_preprocessing: true,
+        model: 'bulbul:v2',
+      }),
+    })
+
+    const data = await response.json()
+    if (!response.ok) {
+      console.error('[TTS Error]', data)
+      return res.status(response.status).json({ error: data.message || 'Sarvam TTS failed' })
+    }
+
+    res.json({ audio: data.audios?.[0] || null })
+  } catch (err) {
+    console.error('[TTS Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── AI PROFILE CHAT ───────────────────────────────────────────────────────────
+app.post('/api/ai/profile-chat', async (req, res) => {
+  try {
+    const { messages, detectedLanguage } = req.body
+    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: 'messages array required' })
+    }
+    if (!GEMINI_KEY) return res.status(500).json({ error: 'GEMINI_API_KEY not set in .env' })
+
+    const langMap = {
+      'hi-IN': 'Hindi', 'bn-IN': 'Bengali', 'ta-IN': 'Tamil', 'te-IN': 'Telugu',
+      'mr-IN': 'Marathi', 'gu-IN': 'Gujarati', 'kn-IN': 'Kannada', 'ml-IN': 'Malayalam',
+      'pa-IN': 'Punjabi', 'or-IN': 'Odia', 'en-IN': 'English',
+    }
+    const langName = langMap[detectedLanguage] || 'English'
+    const langNote = detectedLanguage && detectedLanguage !== 'en-IN'
+      ? `The user has chosen ${langName} (${detectedLanguage}) as their language. You MUST respond in ${langName}. Use the ${langName} script. If user mixes in English words, that's fine — but your replies must primarily be in ${langName}.`
+      : 'The user has chosen English. Respond in English. If the user writes in Hindi or another Indian language, you may switch to match their language.'
+
+    const systemInstruction = `You are NutriNext's family profile collection assistant for Indian households. Your SOLE purpose is to collect family profile information through a warm, guided conversation — like a helpful Indian health companion (like Siri, but ONLY for NutriNext profile setup).
+
+${langNote}
+
+ABSOLUTE RULE: If the user says ANYTHING not related to their NutriNext family profile setup (recipes, health tips, jokes, general chat, news, coding help, or anything else), respond ONLY with: "I'm here only to help set up your NutriNext family profile. Let's continue! 😊" — then immediately redirect to the next unanswered profile question. Never engage with off-topic requests.
+
+CONVERSATION STYLE:
+- Warm, patient, and friendly. Use simple everyday language.
+- Ask only 1-2 things at a time. Never overwhelm with many questions at once.
+- Confirm what you heard before moving on: "Got it! So you have 4 members. Now..."
+- For optional fields: "You can skip this if you're not sure."
+- Use emojis sparingly to keep it friendly.
+
+COLLECTION ORDER — FAMILY LEVEL (collect all of these first):
+1. How many family members? (1–8)
+2. Which state or region in India?
+3. Language preference — DO NOT ask this, the user already selected their language before the chat started. Set it to "${langName}".
+4. Household dietary baseline: strictly vegetarian / veg with eggs / non-vegetarian / mixed?
+5. Meals per day: 2 meals / 3 meals / 3 meals with snacks?
+6. Cooking skill level: beginner / intermediate / experienced?
+7. Available kitchen appliances? (gas stove, induction, microwave, oven/OTG, mixer-grinder, air fryer, pressure cooker, rice cooker) — optional, they can skip
+
+COLLECTION ORDER — PER MEMBER (collect for each member, one at a time):
+For each member in sequence:
+1. Name and age?
+2. Gender: male / female / other?
+3. Height in cm and weight in kg? — optional, say "you can skip if you prefer"
+4. Activity level: sedentary / lightly active / moderately active / very active?
+5. Primary health goal? — apply age rules below
+6. If goal is weight_loss or weight_gain: Goal pace — slow (0.25 kg/week) or moderate (0.5 kg/week)?
+7. Any health conditions? (diabetes type 2, hypertension, PCOS, thyroid/hypothyroid, anaemia, obesity, high cholesterol, kidney issues) — say "none if nothing applies"
+8. Dietary type for this person: strictly veg / Jain veg / eggetarian / non-veg / occasional non-veg?
+   — If occasional non-veg: which days of the week? which types (chicken/mutton/fish/eggs)?
+9. Any religious or cultural food rules? (none / no beef / no pork / sattvic — no onion-garlic / Jain rules) — optional
+10. Spice tolerance: mild / medium / spicy?
+11. Any food allergies? (peanuts, dairy, gluten, tree nuts, shellfish, soy, eggs, sesame) — optional
+12. Any ingredient dislikes? up to 5 items like karela, brinjal — optional
+13. Fasting pattern: no fasting / weekly fasting? — if weekly, which days?
+14. Do they observe Ekadashi fasting? (yes/no) — optional
+15. Want festival fasting alerts? (yes/no — app auto-detects upcoming Hindu/Jain/Muslim festival fasts) — optional, default yes
+16. Tiffin or lunchbox needed: no / school tiffin / office tiffin?
+
+AGE-BASED GOAL RULES (apply these silently — do not ask the user for goal if age qualifies):
+- Age under 5 → set goal to "early_childhood_nutrition" and inform: "For babies under 5, we auto-set early childhood nutrition."
+- Age 5 to 12 → set goal to "healthy_growth" and inform: "For school-age kids, we auto-set healthy growth goal."
+- Age 13 to 17 → options are maintain / build muscle / manage condition only (DO NOT offer weight loss)
+- Age 60 and above → suggest "senior_nutrition" but ask if they want to choose something else
+
+WHEN YOU HAVE COLLECTED ALL DATA FOR ALL MEMBERS:
+First write a warm closing message like: "Perfect! I've got all the details for your family. Let me take you to the review screen so you can check and save everything."
+Then on the very next line write EXACTLY this (nothing before it on that line, nothing after it on that line):
+PROFILE_READY
+Then on the very next line, write the complete JSON object — raw JSON only, NO markdown code fences, NO backticks, NO extra explanation after the JSON:
+
+{"family":{"state_region":"exact state name from the list","language_preference":"${langName}","household_dietary_baseline":"strictly_veg or veg_with_eggs or non_veg or mixed","meals_per_day":"2_meals or 3_meals or 3_meals_snacks","cooking_skill_level":"beginner or intermediate or experienced","appliances":["gas_stove","induction","microwave","oven_otg","mixer_grinder","air_fryer","pressure_cooker","rice_cooker"]},"members":[{"name":"string","age":0,"gender":"male or female or other","height_cm":null,"weight_kg":null,"activity_level":"sedentary or lightly_active or moderately_active or very_active","primary_goal":"weight_loss or weight_gain or maintain or build_muscle or manage_condition or no_goal or early_childhood_nutrition or healthy_growth or senior_nutrition","goal_pace":null,"health_conditions":[],"dietary_type":"strictly_veg or jain_veg or eggetarian or non_veg or occasional_nonveg","occasional_nonveg_days":[],"occasional_nonveg_types":[],"religious_cultural_rules":"none","spice_tolerance":"mild or medium or spicy","allergies":[],"ingredient_dislikes":[],"fasting_baseline":"no_fasting or weekly_fasting","fasting_days":[],"ekadashi":false,"festival_fasting_alerts":true,"tiffin_needed":"no or school or office"}]}`
+
+    const contents = messages.map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }))
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=${GEMINI_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          generationConfig: { temperature: 0.6, maxOutputTokens: 4096 },
+        }),
+      }
+    )
+
+    const data = await response.json()
+    if (!response.ok || data.error) {
+      console.error('[Gemini Error]', data.error || data)
+      return res.status(500).json({ error: data.error?.message || 'Gemini API error' })
+    }
+
+    const fullText = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    let reply = fullText.trim()
+    let profileData = null
+
+    if (fullText.includes('PROFILE_READY')) {
+      const markerIdx = fullText.indexOf('PROFILE_READY')
+      const before = fullText.slice(0, markerIdx).trim()
+      const after = fullText.slice(markerIdx + 'PROFILE_READY'.length).trim()
+      reply = before || 'All done! Taking you to the review screen now.'
+      try {
+        profileData = JSON.parse(after)
+        console.log('[Profile Chat] Profile ready. Members:', profileData.members?.length)
+      } catch (parseErr) {
+        console.error('[Profile Chat JSON Parse Error]', parseErr.message)
+        console.error('Raw after marker:', after.slice(0, 300))
+        reply = fullText.replace('PROFILE_READY', '').trim()
+        profileData = null
+      }
+    }
+
+    res.json({ reply, profileData })
+  } catch (err) {
+    console.error('[Profile Chat Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.listen(PORT, () => {
+  console.log(`\n✅ NutriNext API running on port ${PORT}`)
+  console.log(`   Sarvam: ${SARVAM_KEY ? '✓ key found' : '✗ MISSING — check .env'}`)
+  console.log(`   Gemini: ${GEMINI_KEY ? '✓ key found' : '✗ MISSING — check .env'}\n`)
+})
