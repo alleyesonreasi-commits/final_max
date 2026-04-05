@@ -591,7 +591,7 @@ export default function Dashboard() {
 
         <div className="fade-up fade-up-4">
           <h2 className="text-base font-black text-slate-800 tracking-tight mb-3">Quick Actions</h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
             <ActionCard
               Icon={UtensilsCrossed}
               label={hasPlan ? 'View Meal Plan' : 'Generate Plan'}

@@ -57,7 +57,7 @@ Key responsive patterns:
 - AuthLayout: stacked (mobile) → side-by-side hero + form (lg)
 - Dashboard nav: floating bottom pill (mobile) → left sidebar (lg), icon-only (lg) → icon+label (xl)
 - Member cards: horizontal snap-scroll (mobile) → wrapping flex grid (md)
-- Quick actions: 2-col grid (mobile) → 4-col grid (md)
+- Quick actions: 2-col grid (mobile) → 3-col grid (lg) → 4-col grid (xl)
 - FamilySetup Shell: `max-w-lg` (mobile) → `max-w-2xl` (md) → `max-w-3xl` (lg)
 - AIProfileChat: `max-w-lg` (mobile) → `max-w-2xl` (md) → `max-w-3xl` (lg)
 
