@@ -28,24 +28,24 @@ async function main() {
     const obj = {};
     headers.forEach((h, idx) => { obj[h.trim()] = (vals[idx] || '').trim(); });
 
-    const isForeignVal = (obj['Is_Foreign'] || '').toUpperCase();
+    const timeVal = parseInt(obj['TotalTimeInMins'] || '0');
     records.push({
-      recipe_name:     obj['RecipeName'] || obj['recipe_name'] || '',
-      zone:            obj['Zone'] || obj['zone'] || null,
-      is_foreign:      isForeignVal === 'YES' || isForeignVal === 'TRUE' || isForeignVal === '1',
-      cuisine:         obj['Cuisine'] || obj['cuisine'] || null,
-      course:          obj['Course'] || obj['course'] || null,
-      diet:            obj['Diet'] || obj['diet'] || null,
-      total_time_mins: parseInt(obj['TotalTimeInMins'] || obj['total_time_mins']) || null,
-      servings:        parseInt(obj['Servings'] || obj['servings']) || null,
-      ingredients:     obj['Ingredients'] || obj['ingredients'] || null,
-      instructions:    obj['Instructions'] || obj['instructions'] || null,
-      url:             obj['URL'] || obj['url'] || null,
+      RecipeName:      obj['RecipeName'] || '',
+      Zone:            obj['Zone'] || null,
+      Is_Foreign:      obj['Is_Foreign'] || null,
+      Cuisine:         obj['Cuisine'] || null,
+      Course:          obj['Course'] || null,
+      Diet:            obj['Diet'] || null,
+      TotalTimeInMins: isNaN(timeVal) ? null : timeVal,
+      Servings:        obj['Servings'] || null,
+      Ingredients:     obj['Ingredients'] || null,
+      Instructions:    obj['Instructions'] || null,
+      URL:             obj['URL'] || null,
     });
   }
 
-  const valid = records.filter(r => r.recipe_name);
-  console.log(`Parsed ${rows.length - 1} data rows, ${valid.length} with recipe_name.`);
+  const valid = records.filter(r => r.RecipeName);
+  console.log(`Parsed ${rows.length - 1} data rows, ${valid.length} with RecipeName.`);
 
   if (valid.length < 100) {
     console.error('Too few valid records — aborting to prevent bad upload.');
@@ -54,7 +54,7 @@ async function main() {
 
   console.log('Sample records:');
   for (let i = 0; i < Math.min(3, valid.length); i++) {
-    console.log(`  [${i}] ${valid[i].recipe_name} | zone=${valid[i].zone} | foreign=${valid[i].is_foreign} | cuisine=${valid[i].cuisine}`);
+    console.log(`  [${i}] ${valid[i].RecipeName} | Zone=${valid[i].Zone} | Is_Foreign=${valid[i].Is_Foreign} | Cuisine=${valid[i].Cuisine}`);
   }
 
   console.log(`\nUploading ${valid.length} recipes to Supabase in batches of 200...`);
@@ -67,7 +67,7 @@ async function main() {
     const batch = valid.slice(i, i + BATCH);
     const body = JSON.stringify(batch);
 
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/recipes`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/recepies`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
