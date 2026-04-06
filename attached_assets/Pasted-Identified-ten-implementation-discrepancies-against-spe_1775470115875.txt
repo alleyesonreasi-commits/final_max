@@ -1,0 +1,13 @@
+Identified ten implementation discrepancies against specification requirements
+Identified ten implementation discrepancies against specification requirements
+Discrepancies vs Spec/Flowchart:
+
+LEVEL 3 missing from conflict.js — Spec defines 6 levels (L1 allergy → L6 preference). Implemented jumps L1→L2→L4→L5. Medication conflicts are never registered as level:3 in conflicts[] array — they're handled as a separate parallel pipe in mealGen.js, outside the conflict engine entirely.
+Calorie adjustment method wrong — calorieCalculator.js uses ×0.85/×1.15 multipliers. Spec says ±400 kcal flat per ICMR. Known discrepancy, never fixed.
+Elderly kcal in icmrConstants.js ignores Correction 2 — ICMR_CALORIE_TABLE uses 1740/1530 (Table 1.6). corrections.ts explicitly says use 1710/1500 for meal generation. The comment in icmrConstants.js acknowledges this but the value wasn't changed.
+icmr_nutrition_constants_part3.ts tea gap NOT updated — Still has minimumSeparationHours: null. Correction 1 from corrections.ts was applied in icmrConstants.js and icmrFileReader.js but the TS source file itself is still wrong.
+icmrFileReader.js omega-3 fallback values are fabricated — Embedded values (flaxseed 22.8g, walnuts 9.1g, chia 17.8g, mustard oil 6.0g) don't match Part 4 Annexure 9 (flaxseed 20.0g, mustard 10.0g). No chia or walnut value exists in ICMR source — these are hallucinated.
+grocery_lists missing perishables list type — Schema CHECK (list_type IN ('staples', 'buffer')). Spec called for 3 lists (staples, perishables, buffer). Weekly perishables list is never saved.
+Dashboard navigate('/meal-plan/context') is a dead route — App.jsx routes all /meal-plan/* to MealPlanPage. The URL /meal-plan/context renders the page but does NOT trigger context_form state — it always starts from loading state. The button works accidentally, not by design.
+FamilySetup.jsx calcCalories() uses Mifflin-St Jeor, not ICMR — The profile wizard computes and saves daily_calorie_target using a BMR×PAL formula. ICMR spec uses absolute kcal lookup table (getICMRCalorieTarget). The backend correctly uses ICMR; the frontend-saved value in family_members.daily_calorie_target is non-ICMR and takes priority in mealGen.js (m.daily_calorie_target || icmrTarget.kcal).
+
