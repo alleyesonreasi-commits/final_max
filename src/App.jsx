@@ -7,6 +7,7 @@ import Dashboard from './pages/Dashboard'
 import FamilySetup from './pages/FamilySetup'
 import MealPlanPage from './pages/MealPlanPage'
 import ComingSoon from './pages/ComingSoon'
+import RecipePage from './pages/RecipePage'
 
 function CatchAll() {
   const { user, loading } = useAuth()
@@ -44,6 +45,15 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <MealPlanPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/recipe"
+            element={
+              <ProtectedRoute>
+                <RecipePage />
               </ProtectedRoute>
             }
           />

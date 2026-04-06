@@ -28,7 +28,8 @@ server/
 │   ├── harmonyScore.js           # Family dietary harmony scoring (0-100)
 │   └── calorieCalculator.js      # ICMR calorie target ±400 kcal for goals
 ├── routes/
-│   └── mealGen.js                # Meal plan generation (3 Gemini calls: staples, meals, buffer)
+│   ├── mealGen.js                # Meal plan generation (3 Gemini calls: staples, meals, buffer)
+│   └── recipeGen.js              # Recipe detail (DB-first + Gemini fallback, deterministic warning injection)
 src/
 ├── lib/supabase.js               # Supabase client
 ├── contexts/AuthContext.jsx      # Auth state management
@@ -43,6 +44,7 @@ src/
 │   ├── Dashboard.jsx             # Dashboard (HarmonyRing, MemberCards, QuickActions)
 │   ├── FamilySetup.jsx           # Profile setup (AI chat or form wizard)
 │   ├── MealPlanPage.jsx          # Weekly meal plan (context → generate → results)
+│   ├── RecipePage.jsx            # Recipe detail (DB + Gemini, step tracking, clinical warnings)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
 ├── App.jsx                       # Router + route definitions
 ├── main.jsx                      # React entry point
@@ -65,7 +67,7 @@ supabase/
 - `POST /api/ai/profile-chat` — Gemini profile chat
 - `POST /api/meal-gen/generate` — Start async meal plan (returns jobId)
 - `GET /api/meal-gen/status/:jobId` — Poll generation progress
-- `POST /api/meal-gen/recipe` — On-demand recipe detail
+- `POST /api/recipe-gen` — Recipe detail (DB-first + Gemini fallback, deterministic warning injection)
 
 ## Environment Variables (Replit Secrets)
 - `VITE_SUPABASE_URL` — Supabase project URL
@@ -83,6 +85,7 @@ supabase/
 | `/dashboard` | Protected | Dashboard |
 | `/family-setup` | Protected | FamilySetup |
 | `/meal-plan` | Protected | MealPlanPage |
+| `/recipe` | Protected | RecipePage |
 | `/chat`, `/profile`, `/grocery`, `/recipes`, `/health` | Protected | ComingSoon |
 | `/` & `/*` | — | Redirect to login/dashboard |
 
@@ -108,6 +111,12 @@ npm start       # Production server (serves dist/ + API on 5000)
 - SQL migration order: schema.sql → migration_weekly_contexts_budgets.sql → migration_meal_plans.sql
 - RLS enabled: users can only read/write their own data
 - Backend uses `supabaseAdmin` (service role key) for meal plan saves
+
+## Recipe Database
+- Table: `recipes` (lowercase columns: `recipe_name`, `cuisine`, `course`, `diet`, `total_time_mins`, `servings`, `ingredients`, `instructions`)
+- DB-first lookup in `recipeGen.js` — Gemini fallback only when DB misses
+- Deterministic `injectMemberWarnings()` for clinical safety (zero AI for warning injection)
+- Conflict levels: L1 allergy → L2 religious → L3 medication → L4 clinical → L5 goals → L6 preferences
 
 ## DO NOT MODIFY
 - AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, Dashboard.jsx, ProtectedRoute.jsx
