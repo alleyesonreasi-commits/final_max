@@ -102,7 +102,7 @@ router.post('/obmp', (req, res) => {
         age:               m.age,
         diet:              m.dietary_type,
         conditions:        (m.health_conditions || []).filter(c => c && c !== 'none'),
-        medications:       (m.medications || []).filter(Boolean),
+        medications:       typeof m.medications === 'string' ? m.medications : (m.medications || []).filter(Boolean),
         dailyKcal:         tgt.dailyKcal,
         dailyProteinG:     tgt.dailyProteinG,
         breakfastKcal:     tgt.breakfastKcal,
