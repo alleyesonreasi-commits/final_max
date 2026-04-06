@@ -285,6 +285,7 @@ export default function MealPlanPage() {
       try {
         const res = await fetch(`/api/meal-gen/status/${jobId}`)
         const job = await res.json()
+        pollRef.failCount = 0;
         setGenStatus({ progress: job.progress || 5, message: job.message || '...' })
 
         if (job.status === 'done' && job.result) {
@@ -301,7 +302,17 @@ export default function MealPlanPage() {
           setError('Generation failed: ' + (job.error || 'Unknown error'))
           setState('context_review')
         }
-      } catch (_) {}
+      } catch (err) {
+        console.error('[MealPlan] Poll error:', err);
+        if (!pollRef.failCount) pollRef.failCount = 0;
+        pollRef.failCount++;
+        if (pollRef.failCount >= 5) {
+          clearInterval(pollRef.current);
+          setError('Lost connection to the server. Please try generating again.');
+          setState('context_review');
+          pollRef.failCount = 0;
+        }
+      }
     }, 2500)
   }
 

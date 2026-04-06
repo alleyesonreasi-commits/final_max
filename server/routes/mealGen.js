@@ -16,6 +16,10 @@ const { getICMRCalorieTarget, ICMR_MACRO_TARGETS } = require('../engine/icmrCons
 const { buildICMRSupplementaryContext, logICMRFileStatus } = require('../engine/icmrFileReader');
 
 const jobs = new Map();
+const JOB_TTL_MS = 10 * 60 * 1000;
+function scheduleJobCleanup(jobId) {
+  setTimeout(() => jobs.delete(jobId), JOB_TTL_MS);
+}
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent';
 
 async function callGemini(prompt, apiKey, maxTokens = 8192) {
@@ -43,6 +47,23 @@ async function callGemini(prompt, apiKey, maxTokens = 8192) {
   }
 }
 
+function countBracesOutsideStrings(str) {
+  let open = 0, close = 0, openArr = 0, closeArr = 0;
+  let inString = false, escaped = false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (escaped) { escaped = false; continue; }
+    if (ch === '\\' && inString) { escaped = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === '{') open++;
+    else if (ch === '}') close++;
+    else if (ch === '[') openArr++;
+    else if (ch === ']') closeArr++;
+  }
+  return { open, close, openArr, closeArr };
+}
+
 function repairTruncatedJSON(text) {
   const attempts = [];
   const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
@@ -57,10 +78,7 @@ function repairTruncatedJSON(text) {
   if (repaired.match(/:\s*"[^"]*$/)) repaired += '"';
   if (repaired.match(/:\s*$/)) repaired += 'null';
   repaired = repaired.replace(/,\s*(\]|\})/g, '$1');
-  let openBraces = (repaired.match(/\{/g) || []).length;
-  let closeBraces = (repaired.match(/\}/g) || []).length;
-  let openBrackets = (repaired.match(/\[/g) || []).length;
-  let closeBrackets = (repaired.match(/\]/g) || []).length;
+  let { open: openBraces, close: closeBraces, openArr: openBrackets, closeArr: closeBrackets } = countBracesOutsideStrings(repaired);
   while (closeBrackets < openBrackets) { repaired += ']'; closeBrackets++; }
   while (closeBraces < openBraces) { repaired += '}'; closeBraces++; }
   try { return JSON.parse(repaired); } catch (_) {}
@@ -69,12 +87,9 @@ function repairTruncatedJSON(text) {
     if (ch === ',' || ch === ':' || ch === '"') {
       let attempt = repaired.slice(0, i);
       attempt = attempt.replace(/,\s*$/, '');
-      let ob = (attempt.match(/\{/g) || []).length;
-      let cb = (attempt.match(/\}/g) || []).length;
-      let oB = (attempt.match(/\[/g) || []).length;
-      let cB = (attempt.match(/\]/g) || []).length;
-      while (cB < oB) { attempt += ']'; cB++; }
-      while (cb < ob) { attempt += '}'; cb++; }
+      let c = countBracesOutsideStrings(attempt);
+      while (c.closeArr < c.openArr) { attempt += ']'; c.closeArr++; }
+      while (c.close < c.open) { attempt += '}'; c.close++; }
       try { return JSON.parse(attempt); } catch (_) { continue; }
     }
   }
@@ -93,10 +108,15 @@ async function fetchRecipePool(members, weeklyContext) {
   const hasJain   = dietTypes.some(d => d.includes('jain'));
   const hasNonVeg = dietTypes.some(d => d.includes('non_veg') || d === 'non_vegetarian');
 
+  const vegTypes = ['vegetarian', 'strictly_vegetarian', 'vegan', 'jain', 'eggetarian'];
+  const isVegDiet = d => vegTypes.some(v => d.includes(v)) || (d.includes('veg') && !d.includes('non_veg'));
+  const isMixed = dietTypes.some(d => d.includes('non_veg') || d === 'non_vegetarian') &&
+                  dietTypes.some(d => isVegDiet(d));
+
   let dietFilter;
-  if (hasJain)        dietFilter = 'Vegetarian';
-  else if (!hasNonVeg) dietFilter = 'Vegetarian';
-  else                 dietFilter = null;
+  if (hasJain && !hasNonVeg) dietFilter = 'Vegetarian';
+  else if (!hasNonVeg)       dietFilter = 'Vegetarian';
+  else                       dietFilter = null;
 
   const cookTime = weeklyContext.weekday_cooking_time || 'no_limit';
   const maxMins  = cookTime === 'under_20_mins' ? 20 : cookTime === '20_40_mins' ? 40 : 999;
@@ -128,8 +148,17 @@ async function fetchRecipePool(members, weeklyContext) {
     });
 
     const shuffled = unique.sort(() => Math.random() - 0.5);
-    const pool     = shuffled.slice(0, 100);
 
+    if (isMixed) {
+      const vegRecipes = shuffled.filter(r => (r.diet || '').toLowerCase().includes('vegetarian'));
+      const nonVegRecipes = shuffled.filter(r => !(r.diet || '').toLowerCase().includes('vegetarian'));
+      const vegPool = vegRecipes.slice(0, 80).map(r => `[BASE-OK] ${r.recipe_name}`);
+      const nvPool = nonVegRecipes.slice(0, 20).map(r => `[SIDE-ONLY] ${r.recipe_name}`);
+      console.log(`[RecipePool] Mixed family — ${vegPool.length} veg bases, ${nvPool.length} non-veg sides (maxMins: ${maxMins})`);
+      return [...vegPool, ...nvPool];
+    }
+
+    const pool = shuffled.slice(0, 100);
     console.log(`[RecipePool] Fetched ${pool.length} recipes (diet: ${dietFilter || 'all'}, maxMins: ${maxMins})`);
     return pool.map(r => r.recipe_name);
   } catch (err) {
@@ -151,6 +180,7 @@ router.post('/generate', async (req, res) => {
     runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart, familyId, userId, weeklyContextId }).catch(err => {
       console.error('[MealGen] Fatal error:', err);
       jobs.set(jobId, { status: 'error', progress: 0, message: err.message, result: null, error: err.message });
+      scheduleJobCleanup(jobId);
     });
     res.json({ jobId });
   } catch (err) {
@@ -222,6 +252,19 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
 
   update(38, 'Calculating Harmony Score...');
   const harmonyScore = calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers);
+
+  // Tiffin & non-veg days context
+  const tiffinLines = [];
+  const nonVegDayLines = [];
+  for (const ctx of memberContexts) {
+    if (ctx.tiffin_this_week && ctx.tiffin_this_week !== 'none') {
+      tiffinLines.push(`${ctx.member_name} carries tiffin to work/school: ${ctx.tiffin_this_week}`);
+    }
+    const nvDays = ctx.non_veg_days_this_week || [];
+    if (nvDays.length) {
+      nonVegDayLines.push(`${ctx.member_name} wants non-veg on: ${nvDays.join(', ')}`);
+    }
+  }
 
   // Fasting context
   const fastingLines = [];
@@ -300,6 +343,14 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     : 'No medications this week.';
 
   const fastingBlock = fastingLines.length ? fastingLines.join('\n') : 'No fasting this week.';
+
+  const tiffinBlock = tiffinLines.length
+    ? tiffinLines.join('\n')
+    : 'No tiffin requirements this week.';
+
+  const nonVegDayBlock = nonVegDayLines.length
+    ? nonVegDayLines.join('\n')
+    : 'No specific non-veg day preferences.';
 
   const fastingPreloadBlock = fastingPreloadLines.length
     ? fastingPreloadLines.join('\n')
@@ -387,6 +438,12 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `${fastingBlock}\n\n` +
     `===FASTING PRE-LOADING (ICMR nutrition pre-load before fast days)===\n` +
     `${fastingPreloadBlock}\n\n` +
+    `===TIFFIN / PACKED LUNCH REQUIREMENTS===\n` +
+    `${tiffinBlock}\n` +
+    `If a member carries tiffin, their lunch must be packable (no soupy/liquid dishes, easy to reheat or eat cold).\n\n` +
+    `===NON-VEG DAY PREFERENCES===\n` +
+    `${nonVegDayBlock}\n` +
+    `Include non-veg in base/side dishes on these days for the specified members. On other days, keep their meals vegetarian.\n\n` +
     `===ONE BASE, MANY PLATES RULE===\n` +
     `For each meal: generate ONE base dish for the whole family. ` +
     `Then specify per-member modifications in memberPlates using the pre-computed plate modifiers above ` +
@@ -611,6 +668,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
   }
 
   jobs.set(jobId, { status: 'done', progress: 100, message: 'Plan ready!', result, error: null });
+  scheduleJobCleanup(jobId);
 }
 
 function getNextMonday() {

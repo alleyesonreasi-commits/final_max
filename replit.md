@@ -23,7 +23,6 @@ server/
 │   ├── icmr/                     # ICMR-NIN nutrition constants (5 .ts data files)
 │   ├── medicationRules.js        # 12 medication interaction rules
 │   ├── conflict.js               # 6-level conflict detection (L1 allergy→L6 preferences)
-│   ├── conflictEngine.js         # Composite: computeConstraintPacket
 │   ├── obmp.js                   # One Base Many Plates — per-member plate modifications
 │   ├── budgetEngine.js           # Regional food cost baselines + budget splitting
 │   ├── harmonyScore.js           # Family dietary harmony scoring (0-100)

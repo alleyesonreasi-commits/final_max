@@ -68,9 +68,12 @@ function parseMedications(medicationText) {
   const found = [];
   for (const [key, rule] of Object.entries(MEDICATION_RULES)) {
     for (const brand of rule.brands) {
-      if (text.includes(brand)) {
+      const brandIdx = text.indexOf(brand);
+      if (brandIdx !== -1) {
         let mealSlot = 'general';
-        const surrounding = text;
+        const start = Math.max(0, brandIdx - 50);
+        const end = Math.min(text.length, brandIdx + brand.length + 50);
+        const surrounding = text.slice(start, end);
         if (surrounding.includes('breakfast') || surrounding.includes('morning') || surrounding.includes('subah')) mealSlot = 'breakfast';
         else if (surrounding.includes('lunch') || surrounding.includes('dopahar') || surrounding.includes('afternoon')) mealSlot = 'lunch';
         else if (surrounding.includes('dinner') || surrounding.includes('night') || surrounding.includes('raat') || surrounding.includes('evening') || surrounding.includes('shaam')) mealSlot = 'dinner';
