@@ -15,7 +15,13 @@ async function callGemini(prompt, apiKey) {
     }),
   });
   const data = await res.json();
-  if (!data.candidates?.[0]) throw new Error('Gemini returned no candidates: ' + JSON.stringify(data).slice(0, 200));
+  if (!data.candidates?.[0]) {
+    const status = data?.error?.status;
+    if (status === 'UNAVAILABLE' || status === 'RESOURCE_EXHAUSTED' || res.status === 503 || res.status === 429) {
+      throw new Error('AI is temporarily busy due to high demand. Please try again in a moment.');
+    }
+    throw new Error('Recipe generation failed. Please try again.');
+  }
   let text = data.candidates[0].content.parts[0].text || '';
   text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try { return JSON.parse(text); } catch (_) {
