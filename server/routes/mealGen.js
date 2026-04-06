@@ -29,7 +29,8 @@ async function callGemini(prompt, apiKey, maxTokens = 8192) {
   });
   const data = await res.json();
   if (!data.candidates?.[0]) throw new Error('Gemini returned no candidates: ' + JSON.stringify(data).slice(0, 200));
-  let text = data.candidates[0].content.parts[0].text || '';
+  let text = data.candidates[0]?.content?.parts?.[0]?.text || '';
+  if (!text) throw new Error('Gemini returned empty text: ' + JSON.stringify(data.candidates[0]).slice(0, 300));
   text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try { return JSON.parse(text); } catch (e) {
     const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
