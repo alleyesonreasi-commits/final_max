@@ -7,7 +7,6 @@ import Dashboard from './pages/Dashboard'
 import FamilySetup from './pages/FamilySetup'
 import MealPlanPage from './pages/MealPlanPage'
 import ComingSoon from './pages/ComingSoon'
-import OBMPTestPage from './pages/OBMPTestPage'
 
 function CatchAll() {
   const { user, loading } = useAuth()
@@ -61,7 +60,6 @@ export default function App() {
             />
           ))}
 
-          <Route path="/test-engine" element={<OBMPTestPage />} />
           <Route path="/" element={<CatchAll />} />
           <Route path="*" element={<CatchAll />} />
         </Routes>

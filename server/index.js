@@ -231,8 +231,6 @@ Then on the very next line, write the complete JSON object — raw JSON only, NO
 const mealGenRouter = require('./routes/mealGen');
 app.use('/api/meal-gen', mealGenRouter);
 
-const testEngineRouter = require('./routes/testEngine');
-app.use('/api/test-engine', testEngineRouter);
 
 const distPath = path.join(__dirname, '..', 'dist')
 if (process.env.NODE_ENV === 'production') {
