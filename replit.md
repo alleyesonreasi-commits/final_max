@@ -29,7 +29,8 @@ server/
 │   └── calorieCalculator.js      # ICMR calorie target ±400 kcal for goals
 ├── routes/
 │   ├── mealGen.js                # Meal plan generation (3 Gemini calls: staples, meals, buffer)
-│   └── recipeGen.js              # Recipe detail (DB-first + Gemini fallback, deterministic warning injection)
+│   ├── recipeGen.js              # Recipe detail (DB-first + Gemini fallback, deterministic warning injection)
+│   └── grocery.js                # Grocery list (perishables via Gemini, cached in grocery_lists table)
 src/
 ├── lib/supabase.js               # Supabase client
 ├── contexts/AuthContext.jsx      # Auth state management
@@ -45,6 +46,7 @@ src/
 │   ├── FamilySetup.jsx           # Profile setup (AI chat or form wizard)
 │   ├── MealPlanPage.jsx          # Weekly meal plan (context → generate → results)
 │   ├── RecipePage.jsx            # Recipe detail (DB + Gemini, step tracking, clinical warnings)
+│   ├── GroceryPage.jsx           # Grocery lists (perishables/staples/buffer, tick-off, budget tracking)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
 ├── App.jsx                       # Router + route definitions
 ├── main.jsx                      # React entry point
