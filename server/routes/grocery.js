@@ -40,17 +40,29 @@ async function callGeminiOnce(url, prompt, apiKey) {
   }
 }
 
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
 async function callGemini(prompt, apiKey) {
+  const MAX_RETRIES = 3;
   let lastErr;
-  for (const modelUrl of GEMINI_MODELS) {
-    try {
-      return await callGeminiOnce(modelUrl, prompt, apiKey);
-    } catch (err) {
-      console.warn(`[Grocery] Model ${modelUrl.split('/models/')[1]} failed:`, err.message);
-      lastErr = err;
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    for (const modelUrl of GEMINI_MODELS) {
+      try {
+        return await callGeminiOnce(modelUrl, prompt, apiKey);
+      } catch (err) {
+        const model = modelUrl.split('/models/')[1].split(':')[0];
+        console.warn(`[Grocery] ${model} attempt ${attempt + 1} failed:`, err.message);
+        lastErr = err;
+        const isOverloaded = err.message.includes('UNAVAILABLE') || err.message.includes('RESOURCE_EXHAUSTED') || err.message.includes('high demand') || err.message.includes('429');
+        if (isOverloaded) {
+          const delay = (attempt + 1) * 3000;
+          console.log(`[Grocery] Waiting ${delay/1000}s before retry...`);
+          await sleep(delay);
+        }
+      }
     }
   }
-  throw lastErr || new Error('All Gemini models failed');
+  throw lastErr || new Error('All Gemini models failed after retries');
 }
 
 // ── GET /api/grocery/perishables?mealPlanId=xxx&familyId=xxx ──────────────────
