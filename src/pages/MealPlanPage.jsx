@@ -22,6 +22,8 @@ export default function MealPlanPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const pollRef = useRef(null)
+  const savePlanRef = useRef(null)
+  const saveInFlightRef = useRef(false)
 
   const [step, setStep] = useState('context')
   const [family, setFamily] = useState(null)
@@ -47,6 +49,9 @@ export default function MealPlanPage() {
   const [selectedDay, setSelectedDay] = useState(0)
   const [expandedMeal, setExpandedMeal] = useState(null)
   const [activeTab, setActiveTab] = useState('meals')
+  const [savedToDb, setSavedToDb] = useState(false)
+  const [saveError, setSaveError] = useState(null)
+  const [loadingPrevious, setLoadingPrevious] = useState(false)
 
   useEffect(() => {
     if (!user) return
@@ -117,7 +122,9 @@ export default function MealPlanPage() {
       if (data.status === 'done') {
         clearInterval(pollRef.current)
         setResult(data.result)
+        setSavedToDb(false)
         setStep('result')
+        if (savePlanRef.current) savePlanRef.current(data.result)
       } else if (data.status === 'error') {
         clearInterval(pollRef.current)
         setError(data.error || 'Generation failed')
@@ -148,6 +155,126 @@ export default function MealPlanPage() {
       return copy
     })
   }
+
+  const getNextMonday = () => {
+    const d = new Date()
+    const day = d.getDay()
+    const diff = day === 0 ? 1 : 8 - day
+    d.setDate(d.getDate() + diff)
+    return d.toISOString().split('T')[0]
+  }
+
+  const savePlanToSupabase = async (genResult) => {
+    if (!user || !family) return
+    if (saveInFlightRef.current) return
+    saveInFlightRef.current = true
+    setSaveError(null)
+    try {
+      const planRow = {
+        family_id: family.id,
+        user_id: user.id,
+        week_start: getNextMonday(),
+        days: genResult.mealPlan?.days || [],
+        conflicts_resolved: genResult.mealPlan?.conflictsResolved || [],
+        nutritional_summary: genResult.mealPlan?.nutritionalSummary || {},
+        harmony_score: genResult.harmonyScore?.score ?? null,
+        harmony_score_breakdown: genResult.harmonyScore || {},
+        member_calorie_targets: genResult.memberCalorieTargets || {},
+        weekly_context: weeklyContext,
+        budget_input: budget,
+        generation_status: 'done',
+        special_request: weeklyContext.special_request || null,
+      }
+
+      const { data: plan, error: planErr } = await supabase
+        .from('meal_plans')
+        .insert(planRow)
+        .select('id')
+        .single()
+
+      if (planErr) throw planErr
+
+      const groceryRows = []
+      if (genResult.staplesItems?.length) {
+        groceryRows.push({
+          meal_plan_id: plan.id,
+          family_id: family.id,
+          user_id: user.id,
+          list_type: 'staples',
+          items: genResult.staplesItems,
+          total_cost: genResult.staplesItems.reduce((s, i) => s + (i.estimatedCost || 0), 0),
+        })
+      }
+      if (genResult.bufferItems?.length) {
+        groceryRows.push({
+          meal_plan_id: plan.id,
+          family_id: family.id,
+          user_id: user.id,
+          list_type: 'buffer',
+          items: genResult.bufferItems,
+          total_cost: genResult.bufferItems.reduce((s, i) => s + (i.estimatedCost || 0), 0),
+        })
+      }
+
+      if (groceryRows.length > 0) {
+        const { error: grocErr } = await supabase.from('grocery_lists').insert(groceryRows)
+        if (grocErr) throw grocErr
+      }
+
+      setSavedToDb(true)
+    } catch (e) {
+      console.error('Failed to save meal plan:', e)
+      setSaveError(e.message || 'Failed to save plan')
+      saveInFlightRef.current = false
+    }
+  }
+  savePlanRef.current = savePlanToSupabase
+
+  useEffect(() => {
+    if (!user || !family) return
+    let cancelled = false
+    async function loadPreviousPlan() {
+      setLoadingPrevious(true)
+      try {
+        const { data: plans } = await supabase
+          .from('meal_plans')
+          .select('*')
+          .eq('family_id', family.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+
+        if (cancelled) return
+        if (plans && plans.length > 0) {
+          const p = plans[0]
+          const { data: groceries } = await supabase
+            .from('grocery_lists')
+            .select('*')
+            .eq('meal_plan_id', p.id)
+
+          if (cancelled) return
+          const staplesRow = groceries?.find(g => g.list_type === 'staples')
+          const bufferRow = groceries?.find(g => g.list_type === 'buffer')
+
+          setResult({
+            mealPlan: {
+              days: p.days,
+              conflictsResolved: p.conflicts_resolved,
+              nutritionalSummary: p.nutritional_summary,
+            },
+            harmonyScore: p.harmony_score_breakdown,
+            memberCalorieTargets: p.member_calorie_targets,
+            staplesItems: staplesRow?.items || [],
+            bufferItems: bufferRow?.items || [],
+          })
+          setSavedToDb(true)
+          setStep('result')
+        }
+      } catch (_) {}
+      if (!cancelled) setLoadingPrevious(false)
+    }
+    loadPreviousPlan()
+    return () => { cancelled = true }
+  }, [user, family])
 
   if (loading) {
     return (
@@ -218,7 +345,7 @@ export default function MealPlanPage() {
               <h1 className="text-xl font-bold text-slate-800">Your Meal Plan</h1>
               <p className="text-xs text-slate-500">ICMR-NIN personalised for your family</p>
             </div>
-            <button onClick={() => { setStep('context'); setResult(null); setError(null) }}
+            <button onClick={() => { setStep('context'); setResult(null); setError(null); setSavedToDb(false); setSaveError(null); saveInFlightRef.current = false }}
               className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-[#00C58A]/10 text-[#00C58A] text-sm font-medium hover:bg-[#00C58A]/20 transition-colors">
               <RefreshCw className="w-4 h-4" /> New Plan
             </button>
@@ -242,6 +369,20 @@ export default function MealPlanPage() {
                 </div>
                 <span className="text-2xl font-bold text-slate-800">{harmony.score}<span className="text-sm text-slate-400">/100</span></span>
               </div>
+            </div>
+          )}
+
+          {savedToDb && (
+            <div className="mb-3 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+              <p className="text-xs text-emerald-700">Plan saved to your account</p>
+            </div>
+          )}
+
+          {saveError && (
+            <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+              <p className="text-xs text-amber-700">Could not save plan: {saveError}</p>
             </div>
           )}
 

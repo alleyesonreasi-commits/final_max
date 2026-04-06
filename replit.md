@@ -148,9 +148,15 @@ src/
 
 ## Database (Supabase)
 - Schema: `supabase/schema.sql` — run in Supabase SQL Editor to create tables
-- Tables: `families` (household data) + `family_members` (per-member profiles)
+- Migration for new tables: `supabase/migration_meal_plans.sql`
+- Tables:
+  - `families` (household data) + `family_members` (per-member profiles)
+  - `meal_plans` (generated meal plans with harmony score, days, calorie targets, weekly context)
+  - `grocery_lists` (staples + buffer/dry-fruits lists linked to meal_plan_id)
 - RLS enabled: users can only read/write their own data
 - Save flow: Form/AI → Review step → handleSave() → Supabase insert
+- Meal plan flow: Generate → poll status → on completion → auto-save to `meal_plans` + `grocery_lists` tables → show "Plan saved" confirmation
+- On meal plan page mount, loads most recent saved plan from Supabase (if any)
 - All 21 member fields + calorie target are stored, matching form + AI chat exactly
 
 ## Development
