@@ -37,7 +37,7 @@ app.post('/api/voice/stt', upload.single('audio'), async (req, res) => {
       knownLength: req.file.buffer.length,
     })
     formData.append('model', 'saarika:v2')
-    const clientLang = req.body?.language || (req.file && req.body?.language)
+    const clientLang = req.body?.language
     formData.append('language_code', clientLang || 'unknown')
 
     const response = await fetch('https://api.sarvam.ai/speech-to-text-translate', {

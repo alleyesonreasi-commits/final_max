@@ -184,7 +184,7 @@ export default function MealPlanPage() {
         festival_fast_this_week:      false,
         non_veg_days_this_week:       m.occasional_nonveg_days || m.occasional_non_veg_days || [],
         non_veg_types_this_week:      m.occasional_nonveg_types || m.occasional_non_veg_types || [],
-        tiffin_this_week:             m.tiffin_needed === 'yes_school' || m.tiffin_needed === 'yes_office',
+        tiffin_this_week:             m.tiffin_needed === 'school' || m.tiffin_needed === 'office' || m.tiffin_needed === 'yes_school' || m.tiffin_needed === 'yes_office',
         spice_this_week:              m.spice_tolerance || 'medium',
       }))
     })

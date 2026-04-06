@@ -1,6 +1,11 @@
 -- ══════════════════════════════════════════════════════════════════════
 -- NutriNext / ParivarSehat AI — Supabase Database Schema
 -- Run this in Supabase Dashboard → SQL Editor
+--
+-- IMPORTANT: Run SQL files in this exact order:
+--   1. schema.sql                          (this file — base tables)
+--   2. migration_weekly_contexts_budgets.sql (weekly_contexts + monthly_budgets)
+--   3. migration_meal_plans.sql             (meal_plans + grocery_lists + recipes)
 -- ══════════════════════════════════════════════════════════════════════
 
 -- ── TABLE: families ──────────────────────────────────────────────────
