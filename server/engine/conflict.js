@@ -4,6 +4,7 @@ const { ICMR_CLINICAL_RULES, ICMR_SODIUM_RULES } = require('./icmrConstants');
 function detectConflicts(family, members) {
   const conflicts = [];
   const hardConstraints = [];
+  const softConstraints = [];
 
   for (const member of members) {
     // LEVEL 1 — Allergies (absolute, life-threatening)
@@ -33,6 +34,12 @@ function detectConflicts(family, members) {
     }
     if (diet === 'eggetarian') {
       hardConstraints.push(`${member.name} is eggetarian — no meat or fish, eggs are fine.`);
+    }
+
+    // LEVEL 3 — Medication-food interactions
+    const meds = (Array.isArray(member.medications) ? member.medications.join(' ') : member.medications) || '';
+    if (meds.trim()) {
+      conflicts.push({ level: 3, type: 'medication', member: member.name, detail: meds.trim() });
     }
 
     // LEVEL 4 — Clinical conditions (using ICMR-verified directives)
@@ -82,13 +89,22 @@ function detectConflicts(family, members) {
       hardConstraints.push(`SENIOR (60+): ${member.name} is 60+. Soft textures. Easy to chew. Higher calcium and protein needs per ICMR (protein RDA: ${member.gender === 'female' ? '56g' : '62g'}/day).`);
     }
 
-    // LEVEL 5 — Goals
+    // LEVEL 5 — Dietary type / lifestyle goals (soft — overridable by clinical needs)
     const goal = member.primary_goal || 'maintain';
     if (goal === 'weight_loss') {
-      hardConstraints.push(`LEVEL-5 GOAL: ${member.name} is on weight loss. Energy deficit target: 500–750 kcal/day below TDEE (ICMR Guideline 9). Smaller portions (-20%). No fried foods. High-fibre, high-protein (15% of energy per ICMR) meals. Safe loss rate: 0.5 kg/week. Minimum diet: 1000 kcal/day.`);
+      conflicts.push({ level: 5, type: 'goal', member: member.name, detail: 'weight_loss' });
+      softConstraints.push(`LEVEL-5 GOAL: ${member.name} is on weight loss. Energy deficit target: 500–750 kcal/day below TDEE (ICMR Guideline 9). Smaller portions (-20%). No fried foods. High-fibre, high-protein (15% of energy per ICMR) meals. Safe loss rate: 0.5 kg/week. Minimum diet: 1000 kcal/day.`);
     }
     if (goal === 'weight_gain' || goal === 'build_muscle') {
-      hardConstraints.push(`LEVEL-5 GOAL: ${member.name} wants to gain weight/build muscle. Extra protein side (sprouts/boiled egg/paneer). Calorie-dense additions (ghee, nuts, extra dal). Do not reduce portions.`);
+      conflicts.push({ level: 5, type: 'goal', member: member.name, detail: goal });
+      softConstraints.push(`LEVEL-5 GOAL: ${member.name} wants to gain weight/build muscle. Extra protein side (sprouts/boiled egg/paneer). Calorie-dense additions (ghee, nuts, extra dal). Do not reduce portions.`);
+    }
+
+    // LEVEL 6 — Preferences / ingredient dislikes (lowest priority, fully overridable)
+    const dislikes = (member.ingredient_dislikes || []).filter(d => d && d.trim());
+    if (dislikes.length > 0) {
+      conflicts.push({ level: 6, type: 'preference', member: member.name, detail: dislikes.join(', ') });
+      softConstraints.push(`LEVEL-6 PREFERENCE: ${member.name} dislikes ${dislikes.join(', ')}. Avoid these ingredients where possible — this is lowest priority and can be overridden by nutritional needs.`);
     }
   }
 
@@ -100,7 +116,7 @@ function detectConflicts(family, members) {
     hardConstraints.push('NOTE: Family has both vegetarian and non-veg members. Base dish MUST be vegetarian. Non-veg additions provided as optional side/accompaniment for non-veg members only, clearly labelled in memberPlates.');
   }
 
-  return { conflicts, hardConstraints };
+  return { conflicts, hardConstraints, softConstraints };
 }
 
 module.exports = { detectConflicts };

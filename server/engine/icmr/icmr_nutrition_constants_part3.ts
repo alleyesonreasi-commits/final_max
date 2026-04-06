@@ -396,9 +396,9 @@ export const ICMR_FOOD_INTERACTIONS = [
     food2OrNutrient: "Dietary iron (non-haem / plant iron)",
     effect: "blocks" as const,
     mechanism: "Tannins in tea bind dietary iron and form insoluble iron-tannin complex, making iron unavailable for absorption",
-    minimumSeparationHours: null,
-    practicalRule: "Avoid tea before meals, during meals, and immediately after meals. Do not take tea with iron-folic acid (IFA) supplements. No precise hour-gap given in document — 'soon after a meal' is the stated boundary.",
-    source: "DGI_2024 Guideline 2 Page 18; NIN_2011 Page 1125",
+    minimumSeparationHours: 1,
+    practicalRule: "Avoid tea for at least 1 hour before AND after meals containing iron-rich foods. Do not take tea with iron-folic acid (IFA) supplements. Gap corrected to 1 hour per DGI_2024 Guideline 5 (children section) and Guideline 6.",
+    source: "DGI_2024 Guideline 2 Page 18; Guideline 5 (children); Guideline 6; NIN_2011 Page 1125; corrections.ts CORRECTION_1",
   },
   {
     food1: "Vitamin C-rich foods (guava, pineapple, citrus: lemon, orange, amla/gooseberry)",

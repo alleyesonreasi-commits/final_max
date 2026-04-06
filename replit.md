@@ -77,12 +77,12 @@ server/
 ├── engine/
 │   ├── icmrConstants.js         # ICMR-NIN calorie/protein RDA, GI table, clinical rules, macro targets
 │   ├── medicationRules.js       # 12 medication interaction rules (metformin, levothyroxine, insulin, etc.)
-│   ├── conflict.js              # 5-level conflict detection (allergy→religious→clinical→age→goals)
+│   ├── conflict.js              # 6-level conflict detection (L1 allergy→L2 religious→L3 medication→L4 clinical→L5 goals→L6 preferences)
 │   ├── obmp.js                  # One Base Many Plates — per-member plate modifications
 │   ├── budgetEngine.js          # Regional food cost baselines + budget splitting (staples/perishables/buffer)
 │   ├── harmonyScore.js          # Family dietary harmony scoring (0-100)
 │   ├── conflictEngine.js       # Composite wrapper: computeConstraintPacket (combines conflict + obmp + harmony + meds)
-│   └── calorieCalculator.js    # Wrapper: getMemberDailyTarget (wraps getICMRCalorieTarget with meal splits)
+│   └── calorieCalculator.js    # Wrapper: getMemberDailyTarget (ICMR target ±400 kcal flat for goals, min 1000)
 ├── routes/
 │   ├── mealGen.js               # Meal plan generation API (3 Gemini calls: staples, meals, buffer)
 │   └── testEngine.js            # Internal engine test routes (ping, OBMP stress test, recipe DB check)
@@ -162,7 +162,7 @@ src/
   - `monthly_budgets` (per-month grocery budget with 40/50/10 split)
   - `weekly_contexts` (per-week meal preferences, member overrides, fasting days)
   - `meal_plans` (generated meal plans with harmony score, days, calorie targets, weekly context)
-  - `grocery_lists` (staples + buffer/dry-fruits lists linked to meal_plan_id)
+  - `grocery_lists` (staples + perishables + buffer lists linked to meal_plan_id)
 - RLS enabled: users can only read/write their own data
 - Save flow: Form/AI → Review step → handleSave() → Supabase insert
 - Meal plan save: Backend uses `supabaseAdmin` (service role key, bypasses RLS) to insert into `meal_plans` + `grocery_lists` after generation completes

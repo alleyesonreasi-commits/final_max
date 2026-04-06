@@ -6,8 +6,8 @@ function getMemberDailyTarget(member) {
   let kcal = target.kcal;
 
   const goal = member.primary_goal || '';
-  if (goal === 'weight_loss')                              kcal = Math.round(kcal * 0.85);
-  if (goal === 'weight_gain' || goal === 'build_muscle')   kcal = Math.round(kcal * 1.15);
+  if (goal === 'weight_loss')                              kcal = Math.max(1000, kcal - 400);
+  if (goal === 'weight_gain' || goal === 'build_muscle')   kcal = kcal + 400;
 
   return {
     memberId:      member.id,

@@ -26,7 +26,7 @@ function normalizeDiet(d) {
 
 function computeConstraintPacket(family, members) {
   members = members.map(m => ({ ...m, dietary_type: normalizeDiet(m.dietary_type) }));
-  const { conflicts, hardConstraints } = detectConflicts(family, members);
+  const { conflicts, hardConstraints, softConstraints } = detectConflicts(family, members);
 
   const nameModMap = computeMemberModifiers(members);
 
@@ -159,6 +159,7 @@ function computeConstraintPacket(family, members) {
     conflictCount: conflicts.length,
     conflicts,
     hardConstraints,
+    softConstraints,
     medicationDirectives,
     memberModifierMap,
   };

@@ -74,7 +74,7 @@ create table if not exists grocery_lists (
   meal_plan_id              uuid references meal_plans(id) on delete cascade not null,
   family_id                 uuid references families(id) on delete cascade not null,
   user_id                   uuid references auth.users(id) on delete cascade not null,
-  list_type                 text not null check (list_type in ('staples', 'buffer')),
+  list_type                 text not null check (list_type in ('staples', 'perishables', 'buffer')),
   items                     jsonb not null default '[]',
   total_cost                numeric,
   created_at                timestamptz not null default now(),

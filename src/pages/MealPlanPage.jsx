@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import {
@@ -55,6 +55,7 @@ const Bg = () => (
 export default function MealPlanPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
 
   const [state,        setState]        = useState('loading')
   const [family,       setFamily]       = useState(null)
@@ -142,6 +143,11 @@ export default function MealPlanPage() {
       const { data: lists } = await supabase
         .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
       setGroceryLists(lists || [])
+      if (location.pathname.endsWith('/context')) {
+        initForm(fam, mems || [])
+        setState('context_form')
+        return
+      }
       setState('view_plan')
       return
     }
@@ -152,8 +158,10 @@ export default function MealPlanPage() {
       .maybeSingle()
     setWeeklyCtx(ctx || null)
 
-    if (ctx) { setState('context_review') }
-    else     { initForm(fam, mems || []); setState('context_form') }
+    const wantsContextForm = location.pathname.endsWith('/context')
+
+    if (ctx && !wantsContextForm) { setState('context_review') }
+    else { initForm(fam, mems || []); setState('context_form') }
   }
 
   function initForm(fam, mems) {

@@ -121,14 +121,11 @@ function getOmega3Block(members) {
 
   if (!needsOmega3) return null;
 
-  // From Part 4 / NIN_2011 Annexure 9
   return `OMEGA-3 ALA SOURCES (ICMR Part 4 / NIN_2011 Annexure 9 — g ALA per 100g):
-Flaxseed (alsi): 22.8g — highest plant source, use 1 tsp/day
-Walnuts (akhrot): 9.1g — add to breakfast
-Mustard oil: 6.0g — preferred cooking oil for Omega-3
-Chia seeds: 17.8g — add to dahi/smoothie
-Soybean oil: 6.8g — good everyday oil choice
-For PCOS/cholesterol members: include flaxseed + walnut daily. Grind flaxseed fresh for best absorption.`;
+Flaxseed / alsi / linseed: 20.0g — highest plant source, use 1 tsp ground/day (NIN_2011 Annexure 9 Page 110)
+Mustard / sarson seeds: 10.0g — use mustard oil as preferred cooking oil (NIN_2011 Annexure 9 Page 109)
+Perilla seeds / bhanjira: 33.0g — highest ALA of any seed if available (NIN_2011 Annexure 9 Page 110)
+For PCOS/cholesterol members: include ground flaxseed daily. Grind fresh for best absorption. Use mustard oil for cooking.`;
 }
 
 /**

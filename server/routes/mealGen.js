@@ -148,7 +148,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
 
   // ── PHASE 1: DETERMINISTIC ENGINE ────────────────────────────────────────────
   update(15, 'Running conflict detection engine...');
-  const { conflicts, hardConstraints } = detectConflicts(family, members);
+  const { conflicts, hardConstraints, softConstraints } = detectConflicts(family, members);
 
   update(25, 'Calculating medication absorption windows...');
   const membersWithMeds = members.map(m => {
@@ -166,12 +166,10 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
   const memberCalorieTargets = {};
   for (const m of members) {
     const icmrTarget = getICMRCalorieTarget(m);
-    // Use Supabase-stored daily_calorie_target if available (calculated during profile setup),
-    // otherwise fall back to ICMR lookup
     memberCalorieTargets[m.name] = {
-      kcal:      m.daily_calorie_target || icmrTarget.kcal,
+      kcal:      icmrTarget.kcal,
       proteinG:  icmrTarget.proteinG,
-      source:    m.daily_calorie_target ? 'profile_calculated' : 'icmr_rda_lookup',
+      source:    'icmr_rda_lookup',
     };
   }
 
@@ -251,6 +249,10 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
   const constraintBlock = hardConstraints.length
     ? hardConstraints.map((c, i) => `${i + 1}. ${c}`).join('\n')
     : 'No special constraints.';
+
+  const softBlock = softConstraints.length
+    ? softConstraints.map((c, i) => `${i + 1}. ${c}`).join('\n')
+    : 'No additional goals or preferences.';
 
   const medBlock = medicationDirectives.length
     ? medicationDirectives.join('\n')
@@ -338,6 +340,8 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `${constraintBlock}\n\n` +
     `===MEDICATION ABSORPTION WINDOWS — DETERMINISTIC, NEVER VIOLATE===\n` +
     `${medBlock}\n\n` +
+    `===GOALS & PREFERENCES (SOFT — apply where possible, overridable by clinical needs)===\n` +
+    `${softBlock}\n\n` +
     `===FASTING SCHEDULE THIS WEEK===\n` +
     `${fastingBlock}\n\n` +
     `===FASTING PRE-LOADING (ICMR nutrition pre-load before fast days)===\n` +

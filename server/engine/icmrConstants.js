@@ -34,8 +34,8 @@ const ICMR_CALORIE_TABLE = [
   { label:'Adult Woman Heavy',    ageMin:18,ageMax:59, gender:'female', activity:'heavy',    kcal:2850, proteinG:55,    perKg:false, refWeightKg:55   },
   { label:'Pregnant Woman',      ageMin:18, ageMax:45, gender:'female', activity:'sedentary',kcal:2020, proteinG:72,    perKg:false, refWeightKg:65   },
   { label:'Lactating 0–6m',      ageMin:18, ageMax:45, gender:'female', activity:'any',      kcal:2245, proteinG:77,    perKg:false, refWeightKg:null },
-  { label:'Elderly Man >60y',    ageMin:60, ageMax:120,gender:'male',   activity:'sedentary',kcal:1740, proteinG:62,    perKg:false, refWeightKg:null },
-  { label:'Elderly Woman >60y',  ageMin:60, ageMax:120,gender:'female', activity:'sedentary',kcal:1530, proteinG:56,    perKg:false, refWeightKg:null },
+  { label:'Elderly Man >60y',    ageMin:60, ageMax:120,gender:'male',   activity:'sedentary',kcal:1710, proteinG:62,    perKg:false, refWeightKg:null },
+  { label:'Elderly Woman >60y',  ageMin:60, ageMax:120,gender:'female', activity:'sedentary',kcal:1500, proteinG:56,    perKg:false, refWeightKg:null },
 ];
 
 // Activity level map from profile values to ICMR activity labels
@@ -269,11 +269,10 @@ const ICMR_MACRO_TARGETS = {
 // DGI_2024 Guideline 5 (children section) states "at least one hour" explicitly
 // in two separate sections. This correction is applied in ICMR_CLINICAL_RULES.anaemia.teaIronGapHours.
 //
-// CORRECTION 2: Elderly calorie conflict (display only — not a calculation error).
-// DGI_2024 Table 1.6: Man 1740 kcal / Woman 1530 kcal.
-// DGI_2024 Tables 16.1/16.2: Man 1710 kcal / Woman 1500 kcal.
-// Use 1710/1500 for MEAL GENERATION (this table), 1740/1530 for display only.
-// This file uses 1740/1530 (Table 1.6 values) as the CALORIE_TABLE source.
+// CORRECTION 2 APPLIED: Elderly calorie values updated to Table 16.1/16.2 (1710/1500).
+// DGI_2024 Table 1.6: Man 1740 kcal / Woman 1530 kcal (general reference).
+// DGI_2024 Tables 16.1/16.2: Man 1710 kcal / Woman 1500 kcal (meal planning).
+// This file now uses 1710/1500 per corrections.ts recommendation for meal generation.
 
 module.exports = {
   ICMR_CALORIE_TABLE,
