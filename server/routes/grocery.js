@@ -11,11 +11,13 @@ function getAdmin() {
   return createClient(url, key);
 }
 
-const GEMINI_URL =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+const GEMINI_MODELS = [
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent',
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
+];
 
-async function callGemini(prompt, apiKey) {
-  const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
+async function callGeminiOnce(url, prompt, apiKey) {
+  const res = await fetch(`${url}?key=${apiKey}`, {
     method:  'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -24,7 +26,10 @@ async function callGemini(prompt, apiKey) {
     }),
   });
   const data = await res.json();
-  if (!data.candidates?.[0]) throw new Error('Gemini returned no candidates');
+  if (!data.candidates?.[0]) {
+    const status = data?.error?.status || res.status;
+    throw new Error(`No candidates (status: ${status}, msg: ${data?.error?.message || 'unknown'})`);
+  }
   let text = data.candidates[0].content.parts[0].text || '';
   text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try { return JSON.parse(text); }
@@ -33,6 +38,19 @@ async function callGemini(prompt, apiKey) {
     if (last > 0) { try { return JSON.parse(text.slice(0, last + 1)); } catch (__) {} }
     throw new Error('Failed to parse Gemini JSON: ' + text.slice(0, 200));
   }
+}
+
+async function callGemini(prompt, apiKey) {
+  let lastErr;
+  for (const modelUrl of GEMINI_MODELS) {
+    try {
+      return await callGeminiOnce(modelUrl, prompt, apiKey);
+    } catch (err) {
+      console.warn(`[Grocery] Model ${modelUrl.split('/models/')[1]} failed:`, err.message);
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('All Gemini models failed');
 }
 
 // ── GET /api/grocery/perishables?mealPlanId=xxx&familyId=xxx ──────────────────
