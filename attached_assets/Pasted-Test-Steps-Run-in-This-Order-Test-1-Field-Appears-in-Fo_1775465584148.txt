@@ -1,0 +1,62 @@
+Test Steps (Run in This Order)
+Test 1 — Field Appears in Form
+Navigate to your app → Family Profile → open any member section.
+✅ Pass: Medication textarea visible below Health Conditions with correct placeholder text
+❌ Fail: Field missing — paste the exact Agent response here
+
+Test 2 — Data Saves to Supabase
+Fill in a member's medications field with: Metformin with breakfast, Iron supplement at night
+Click Save / Complete Profile.
+Go to Supabase → Table Editor → family_members → find that member row.
+✅ Pass: medications column shows Metformin with breakfast, Iron supplement at night
+❌ Fail: Column is empty or null — the save function wasn't updated
+
+Test 3 — Engine Parses It Correctly
+After saving, navigate to /test-engine in your browser.
+Click ③ Run OBMP Test — this uses the hardcoded stress test family which already has medications. Verify:
+
+Papa's card shows Metformin warning
+Dadi's card shows Amlodipine → grapefruit exclusion
+
+Then run a custom test in browser console:
+javascriptfetch('/api/test-engine/obmp', {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({
+    family: { id: 'f1', name: 'Test', household_dietary_baseline: 'mixed' },
+    members: [{
+      id: 'm1', name: 'Test Person', age: 35, gender: 'male',
+      activity_level: 'sedentary', primary_goal: 'maintain',
+      dietary_type: 'strictly_vegetarian',
+      health_conditions: ['diabetes'],
+      allergies: ['none'],
+      medications: 'Metformin with breakfast, Atorvastatin at night',
+    }]
+  })
+}).then(r => r.json()).then(d => {
+  const m = d.obmpPerMember[0]
+  console.log('Parsed medications:', m.medications)
+  console.log('Clinical warnings:', m.clinicalWarnings)
+  console.log('Exclusions:', m.hardExclusions)
+})
+✅ Pass: Console shows Metformin warning AND grapefruit in exclusions (atorvastatin)
+❌ Fail: Warnings empty — parseMedications function not connected
+
+Test 4 — Full Generation With Medications
+Re-create the Sharma Family profile (Family 1 from the test families), this time filling in medications for each member:
+
+Kamla Dadi: Amlodipine morning
+Ramesh Papa: Metformin with breakfast, Glycomet at night
+Sunita Mama: Iron supplement at night
+Arjun Chintu: (leave empty)
+
+Generate the meal plan. Verify in the output:
+MemberMust SeeRamesh PapaMetformin warning on breakfast mealsKamla DadiGrapefruit excluded (amlodipine)Sunita MamaIron supplement → no tea/coffee warningArjun ChintuNo medication warnings at all
+
+Test 5 — Voice Input Captures Medications
+Navigate to the Voice/AI input method on the profile page.
+Say or type: "Mera naam Rahul hai, meri umar 45 saal hai, mujhe diabetes hai aur main roz subah Metformin leta hoon"
+✅ Pass: Extracted profile pre-fills medications field with Metformin or Metformin subah
+❌ Fail: Medications field stays empty after voice extraction — paste what was extracted
+
+Paste the results of Tests 1 and 2 first. Those are instant and confirm the foundation before testing the engine.Q: Fo

@@ -1,0 +1,192 @@
+You are working on the NutriNext app.
+Auth ✅ + Profile Wizard ✅ + Dashboard ✅ + Meal Engine ✅ are done.
+
+Your ONLY job: add medication input to the family member profile.
+This touches 3 files. Nothing else.
+
+DO NOT touch: AuthContext.jsx, supabase.js, Dashboard.jsx, LoginPage.jsx,
+RegisterPage.jsx, ProtectedRoute.jsx, MealPlanPage.jsx, WeeklyContext.jsx,
+server/index.js, or any engine files.
+DO NOT install any packages.
+Report ALL errors exactly as shown — do not guess fixes.
+
+══════════════════════════════════════════════════════════════
+TASK 1 — Update FamilySetup.jsx (Form Method)
+══════════════════════════════════════════════════════════════
+
+Open src/pages/FamilySetup.jsx (or src/FamilySetup.jsx — check both).
+
+STEP A: Find where the initial member object is defined.
+It will look like this (a const or function returning a member object):
+  const emptyMember = { name: '', age: '', gender: '', ... }
+OR
+  function createMember() { return { name: '', age: '', ... } }
+
+Add 'medications' to that object with an empty string default:
+  medications: '',
+
+STEP B: Find the section inside the member form that renders health conditions.
+It will have a label like "Health Conditions" and a multi-select or checkbox UI.
+
+IMMEDIATELY AFTER the entire health conditions UI block for each member,
+add this JSX block EXACTLY (do not change any classNames or structure):
+
+--- BEGIN JSX BLOCK ---
+{/* ── Medications ────────────────────────────────────────── */}
+<div className="mt-4">
+  <label className="block text-xs font-black text-slate-500 uppercase tracking-wider mb-1">
+    Active Medications &amp; Timing
+    <span className="ml-1 text-slate-400 font-normal normal-case">
+      (optional — include when taken, e.g. "Metformin with breakfast")
+    </span>
+  </label>
+  <textarea
+    rows={2}
+    placeholder="e.g. Metformin with breakfast, Iron supplement at night, Levothyroxine 30 min before breakfast"
+    value={member.medications || ''}
+    onChange={e => updateMember(memberIndex, 'medications', e.target.value)}
+    className="w-full bg-white/60 border border-slate-200 rounded-2xl px-4 py-3 text-slate-800 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40 transition-all resize-none placeholder:text-slate-400"
+  />
+  <p className="mt-1 text-xs text-slate-400">
+    💊 The AI uses this to schedule meals around medication timing and avoid harmful food-drug combinations.
+  </p>
+</div>
+--- END JSX BLOCK ---
+
+IMPORTANT: The onChange handler above uses (memberIndex, 'medications', value).
+Check how the existing updateMember function is called in the file for other fields.
+Match the exact function name and parameter order used everywhere else in the file.
+If the update function is named differently (e.g. handleMemberChange, setMemberField),
+use that name instead — but keep the same 3 arguments: (index, 'medications', value).
+
+STEP C: Find the function that saves family members to Supabase.
+It will have a call like:
+  supabase.from('family_members').insert([...])
+  OR
+  supabase.from('family_members').upsert([...])
+
+The object being inserted will list columns like:
+  { name: member.name, age: member.age, gender: member.gender, ... }
+
+Add 'medications' to that insert/upsert object:
+  medications: (member.medications || '').trim(),
+
+Do this for EVERY place in the file where family_members is inserted or updated.
+There may be 1 or 2 such places (initial save + edit/update). Add to all of them.
+
+
+══════════════════════════════════════════════════════════════
+TASK 2 — Update the Voice/AI profile extraction (server side)
+══════════════════════════════════════════════════════════════
+
+Open server/index.js OR the file that handles the voice/AI profile extraction route.
+Look for a route like:
+  app.post('/api/voice/extract-profile', ...)
+  OR
+  app.post('/api/profile/extract', ...)
+  OR a route that calls Gemini to extract profile fields from speech/text.
+
+Inside that route, find the Gemini prompt that lists the fields to extract.
+It will be a long string listing fields like name, age, gender, health_conditions, etc.
+
+Add 'medications' to that extraction prompt. Find the part that says something like:
+  "Extract the following fields: name, age, gender..."
+  OR a JSON schema listing fields for Gemini to fill.
+
+Add this field to the extraction list:
+  medications: "Any medicines or supplements mentioned with their timing. 
+  Format as plain text e.g. 'Metformin with breakfast, Iron pill at night'. 
+  Empty string if none mentioned."
+
+Also find where the extracted JSON is used to pre-fill the member form.
+It will map extracted fields to member state. Add:
+  medications: extracted.medications || '',
+
+If you cannot find a voice extraction route, search all files under server/ 
+for the string 'extract' or 'profile' and report which files contain it.
+Do not guess — report what you find.
+
+
+══════════════════════════════════════════════════════════════
+TASK 3 — Update mealGen.js to read medications from DB
+══════════════════════════════════════════════════════════════
+
+Open server/routes/mealGen.js (or the file that handles meal generation).
+
+Find the section that fetches family members from Supabase.
+It will look like:
+  const { data: members } = await supabase
+    .from('family_members')
+    .select('*')
+    .eq('family_id', familyId)
+  OR a fetch() call to the Supabase REST API with select=*.
+
+The select=* already returns all columns including medications.
+No change needed to the query itself.
+
+Find the section that parses each member's medications before passing to the engine.
+Look for code like:
+  const medications = Array.isArray(member.medications)
+    ? member.medications
+    : []
+OR
+  member.medications || []
+
+Replace that parsing logic with this EXACT block:
+
+--- BEGIN CODE BLOCK ---
+// Parse medications — stored as free text, split into array for engine
+function parseMedications(raw) {
+  if (!raw || typeof raw !== 'string' || !raw.trim()) return [];
+  return raw
+    .split(/[,;\n]+/)          // split on comma, semicolon, or newline
+    .map(s => s.trim().toLowerCase())
+    .filter(s => s.length > 2)  // remove empty or too-short entries
+    .map(s => {
+      // Extract just the drug name (before "with" or "at" or "before")
+      // e.g. "metformin with breakfast" → "metformin"
+      //      "iron supplement at night" → "iron_supplement"
+      //      "levothyroxine 30 min before breakfast" → "levothyroxine"
+      const drugName = s
+        .replace(/\s+(with|at|before|after|during|morning|night|evening|breakfast|lunch|dinner|bedtime|empty\s+stomach).*$/, '')
+        .trim()
+        .replace(/\s+/g, '_');
+      return drugName;
+    });
+}
+--- END CODE BLOCK ---
+
+Then find where member.medications is passed to computeConstraintPacket or 
+the conflict engine. Make sure it calls parseMedications:
+
+  member.medications = parseMedications(member.medications);
+
+Add this line RIGHT BEFORE the engine call for each member, in the loop or map 
+that processes members. Make sure the original medications text is preserved 
+separately if needed for display — only pass the parsed array to the engine.
+
+If you cannot find where medications is used in the engine call, search for
+'computeConstraintPacket' in mealGen.js and look at what member object is passed.
+
+
+══════════════════════════════════════════════════════════════
+FINAL — Restart and verify
+══════════════════════════════════════════════════════════════
+
+Run: npm run dev
+
+After server starts, open the app and navigate to the family profile setup page.
+Check that:
+1. Each member section now shows the medications textarea BELOW health conditions
+2. The placeholder text is visible: "e.g. Metformin with breakfast..."
+3. The helper text below the textarea says "💊 The AI uses this to schedule meals..."
+
+Then run:
+curl -s http://localhost:5000/api/test-engine/ping
+
+Expected: {"status":"ENGINE_OK","conflictEngine":true,"calorieCalculator":true}
+
+Report:
+- Whether the medication field appears in the form (yes/no)
+- The exact curl output
+- Any build errors exactly as shown

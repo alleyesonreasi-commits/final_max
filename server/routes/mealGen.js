@@ -86,7 +86,8 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
   update(25, 'Calculating medication absorption windows...');
   const membersWithMeds = members.map(m => {
     const ctx = memberContexts.find(c => c.member_id === m.id) || {};
-    return { memberName: m.name, medications: parseMedications(ctx.active_medications || '') };
+    const rawMeds = ctx.active_medications || m.medications || '';
+    return { memberName: m.name, medications: parseMedications(rawMeds) };
   }).filter(m => m.medications.length > 0);
   const medicationDirectives = generateMedicationDirectives(membersWithMeds);
 
@@ -150,7 +151,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
       `conditions=${(m.health_conditions || []).join('+') || 'none'}, ` +
       `spice=${m.spice_tolerance || 'medium'}, ` +
       `feeling="${ctx.feeling_this_week || 'normal'}", ` +
-      `meds="${ctx.active_medications || 'none'}", ` +
+      `meds="${ctx.active_medications || m.medications || 'none'}", ` +
       `pull-before="${mods.pullBefore || 'not required'}", ` +
       `add="${(mods.additives || []).join('; ') || 'none'}", ` +
       `withhold="${(mods.withheld || []).join(', ') || 'nothing'}"`

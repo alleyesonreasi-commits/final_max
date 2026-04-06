@@ -136,6 +136,7 @@ function makeMember() {
     allergies: [], ingredient_dislikes: [],
     fasting_baseline: 'no_fasting', fasting_days: [],
     ekadashi: false, festival_fasting_alerts: true, tiffin_needed: 'no',
+    medications: '',
   }
 }
 
@@ -558,6 +559,26 @@ function StepMember({ idx, data, onChange, onNext, onBack, totalMembers, current
           <Chips multi={true} selected={data.health_conditions} onChange={v => set('health_conditions', v)} options={HEALTH_CONDITIONS} />
         </div>
 
+        {/* ── Medications ────────────────────────────────────────── */}
+        <div className="mt-4">
+          <label className="block text-xs font-black text-slate-500 uppercase tracking-wider mb-1">
+            Active Medications &amp; Timing
+            <span className="ml-1 text-slate-400 font-normal normal-case">
+              (optional — include when taken, e.g. "Metformin with breakfast")
+            </span>
+          </label>
+          <textarea
+            rows={2}
+            placeholder='e.g. Metformin with breakfast, Iron supplement at night, Levothyroxine 30 min before breakfast'
+            value={data.medications || ''}
+            onChange={e => set('medications', e.target.value)}
+            className="w-full bg-white/60 border border-slate-200 rounded-2xl px-4 py-3 text-slate-800 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40 transition-all resize-none placeholder:text-slate-400"
+          />
+          <p className="mt-1 text-xs text-slate-400">
+            💊 The AI uses this to schedule meals around medication timing and avoid harmful food-drug combinations.
+          </p>
+        </div>
+
         <Divider label="Diet & Preferences" />
 
         <div>
@@ -843,6 +864,7 @@ export default function FamilySetup() {
         festival_fasting_alerts: m.festival_fasting_alerts,
         tiffin_needed:           m.tiffin_needed,
         daily_calorie_target:    calcCalories(m),
+        medications:             (m.medications || '').trim(),
       }))
 
       const { error: e2 } = await supabase.from('family_members').insert(payload)

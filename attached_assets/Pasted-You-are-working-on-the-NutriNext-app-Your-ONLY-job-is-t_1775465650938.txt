@@ -1,0 +1,103 @@
+You are working on the NutriNext app. Your ONLY job is to fix 3 specific bugs 
+in server/engine/conflictEngine.js and server/routes/mealGen.js.
+
+DO NOT touch any other files. DO NOT install packages.
+
+══════════════════════════════════════════════════════════════
+BUG FIX 1: conflictEngine.js — Remove tomato from Jain exclusions
+══════════════════════════════════════════════════════════════
+
+Open server/engine/conflictEngine.js (or server/engine/conflict.js — whichever exists).
+
+Find the Jain hardExclusions array. It currently contains 'tomato' or similar 
+non-root vegetables. 
+
+Replace the entire Jain hardExclusions list with EXACTLY this:
+
+jain_vegetarian hardExclusions: [
+  'onion','garlic','potato','carrot','beet','beetroot','turnip','radish',
+  'leek','spring onion','green onion','scallion','ginger'
+]
+
+Tomato, capsicum, cucumber, peas, corn are NOT Jain exclusions. 
+Remove them if present.
+
+Also replace jain_vegetarian portionNote with:
+'Jain: No root vegetables (onion/garlic/potato/carrot/beet/radish/ginger). 
+Pull portion before adding these.'
+
+DO NOT change any other conditions.
+
+
+══════════════════════════════════════════════════════════════
+BUG FIX 2: mealGen.js — Strengthen the Gemini prompt for per-member plates
+══════════════════════════════════════════════════════════════
+
+Open server/routes/mealGen.js.
+
+Find the section of the Gemini prompt that describes per-member plate rules.
+It will be inside a long template literal string (backtick string).
+
+Find the RULES section of the prompt. It will have numbered rules like:
+"RULES (follow strictly):" or similar.
+
+Add these rules to the list — insert them BEFORE the OUTPUT FORMAT section:
+
+9. DIETARY TYPE IS ABSOLUTE: If a member's dietary_type is 'strictly_vegetarian', 
+   their plate MUST NEVER contain eggs, chicken, mutton, fish, or any meat. 
+   If the base recipe has both a veg and non-veg option (e.g. "Paneer / Egg"), 
+   strictly_vegetarian members ALWAYS get the vegetarian option only.
+   
+10. DO NOT HALLUCINATE CONDITIONS: Each member's clinical notes apply ONLY to 
+    that specific member. Never apply one member's condition label (e.g. "Diabetes") 
+    to another member who does not have that condition. Check the member name 
+    before writing any condition-based note.
+
+11. JAIN RULES APPLY ONLY TO ROOT VEGETABLES: Jain diet excludes onion, garlic, 
+    potato, carrot, beet, turnip, radish, ginger ONLY. Tomato, capsicum, 
+    cucumber, peas, corn, spinach, and all other vegetables are permitted for 
+    Jain members. Do NOT exclude non-root vegetables for Jain members.
+
+12. LABEL ACCURACY: When writing a plate note for a Jain member, use the label 
+    "Jain" — never "Sattvic". These are different dietary systems. 
+    Sattvic applies only to members whose dietary_type or religious_rules 
+    explicitly says sattvic.
+
+
+══════════════════════════════════════════════════════════════
+BUG FIX 3: mealGen.js — Add stricter per-member context to prompt
+══════════════════════════════════════════════════════════════
+
+Open server/routes/mealGen.js.
+
+Find the buildSchedulingPrompt function (or wherever the main Gemini prompt 
+is constructed).
+
+Find the MEMBERS section of the prompt — it lists each member with their details.
+
+For each member entry in the prompt, make sure it includes dietary_type explicitly.
+The member summary line should include dietary_type clearly. Find the line that 
+builds the member summary (it will use template literals and member data).
+
+Replace or update the member summary line so it reads like this format:
+
+`• ${m.name}: ${m.age}yr ${m.gender} | DIET: ${m.dietary_type} | ` +
+`CONDITIONS: ${conditions.join(', ') || 'None'} | ` +
+`MEDICATIONS: ${medications.join(', ') || 'None'} | ` +
+`Target: ${target.dailyKcal} kcal`
+
+This ensures Gemini sees DIET type clearly for every member when writing plates.
+
+
+══════════════════════════════════════════════════════════════
+FINAL: Restart server and confirm
+══════════════════════════════════════════════════════════════
+
+Run: npm run dev
+
+After server starts, run:
+curl -s http://localhost:5000/api/test-engine/ping
+
+Expected: {"status":"ENGINE_OK","conflictEngine":true,"calorieCalculator":true}
+
+Report exact output.

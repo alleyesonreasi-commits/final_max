@@ -44,6 +44,7 @@ create table if not exists family_members (
   festival_fasting_alerts   boolean not null default true,
   tiffin_needed             text not null default 'no',
   daily_calorie_target      numeric,
+  medications               text not null default '',
   created_at                timestamptz not null default now(),
   updated_at                timestamptz not null default now()
 );
