@@ -550,8 +550,6 @@ function getNextMonday() {
 
 logICMRFileStatus();
 
-const GEMINI_FLASH_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
-
 router.post('/recipe', async (req, res) => {
   const { recipeName, memberPlates, members } = req.body;
   if (!recipeName) return res.status(400).json({ error: 'recipeName required' });
@@ -589,7 +587,7 @@ router.post('/recipe', async (req, res) => {
     `],"prepTimeMin":30,"servings":4}`;
 
   try {
-    const r = await fetch(`${GEMINI_FLASH_URL}?key=${apiKey}`, {
+    const r = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
