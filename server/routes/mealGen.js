@@ -29,25 +29,56 @@ async function callGemini(prompt, apiKey, maxTokens = 8192) {
   });
   const data = await res.json();
   if (!data.candidates?.[0]) throw new Error('Gemini returned no candidates: ' + JSON.stringify(data).slice(0, 200));
+  const finishReason = data.candidates[0]?.finishReason;
   let text = data.candidates[0]?.content?.parts?.[0]?.text || '';
   if (!text) throw new Error('Gemini returned empty text: ' + JSON.stringify(data.candidates[0]).slice(0, 300));
   text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+  if (finishReason === 'MAX_TOKENS') {
+    console.warn('[Gemini] Response truncated (MAX_TOKENS) — attempting repair, text length:', text.length);
+  }
   try { return JSON.parse(text); } catch (e) {
-    const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
-    if (last > 0) { try { return JSON.parse(text.slice(0, last + 1)); } catch (_) {} }
-    let repaired = text;
-    let openBraces = (repaired.match(/\{/g) || []).length;
-    let closeBraces = (repaired.match(/\}/g) || []).length;
-    let openBrackets = (repaired.match(/\[/g) || []).length;
-    let closeBrackets = (repaired.match(/\]/g) || []).length;
-    repaired = repaired.replace(/,\s*$/, '');
-    if (repaired.match(/:\s*"[^"]*$/)) repaired += '"';
-    if (repaired.match(/:\s*$/)) repaired += 'null';
-    while (closeBrackets < openBrackets) { repaired += ']'; closeBrackets++; }
-    while (closeBraces < openBraces) { repaired += '}'; closeBraces++; }
-    try { return JSON.parse(repaired); } catch (_) {}
+    const repaired = repairTruncatedJSON(text);
+    if (repaired !== null) return repaired;
     throw new Error('Failed to parse Gemini JSON: ' + text.slice(0, 300));
   }
+}
+
+function repairTruncatedJSON(text) {
+  const attempts = [];
+  const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+  if (last > 0) {
+    try { return JSON.parse(text.slice(0, last + 1)); } catch (_) {}
+    attempts.push('lastBrace');
+  }
+  let repaired = text;
+  repaired = repaired.replace(/,\s*$/, '');
+  repaired = repaired.replace(/,\s*"[^"]*":\s*$/, '');
+  repaired = repaired.replace(/,\s*"[^"]*$/, '');
+  if (repaired.match(/:\s*"[^"]*$/)) repaired += '"';
+  if (repaired.match(/:\s*$/)) repaired += 'null';
+  repaired = repaired.replace(/,\s*(\]|\})/g, '$1');
+  let openBraces = (repaired.match(/\{/g) || []).length;
+  let closeBraces = (repaired.match(/\}/g) || []).length;
+  let openBrackets = (repaired.match(/\[/g) || []).length;
+  let closeBrackets = (repaired.match(/\]/g) || []).length;
+  while (closeBrackets < openBrackets) { repaired += ']'; closeBrackets++; }
+  while (closeBraces < openBraces) { repaired += '}'; closeBraces++; }
+  try { return JSON.parse(repaired); } catch (_) {}
+  for (let i = repaired.length - 1; i > repaired.length - 200 && i > 0; i--) {
+    const ch = repaired[i];
+    if (ch === ',' || ch === ':' || ch === '"') {
+      let attempt = repaired.slice(0, i);
+      attempt = attempt.replace(/,\s*$/, '');
+      let ob = (attempt.match(/\{/g) || []).length;
+      let cb = (attempt.match(/\}/g) || []).length;
+      let oB = (attempt.match(/\[/g) || []).length;
+      let cB = (attempt.match(/\]/g) || []).length;
+      while (cB < oB) { attempt += ']'; cB++; }
+      while (cb < ob) { attempt += '}'; cb++; }
+      try { return JSON.parse(attempt); } catch (_) { continue; }
+    }
+  }
+  return null;
 }
 
 async function fetchRecipePool(members, weeklyContext) {
@@ -422,9 +453,37 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
 
   let mealPlanResult;
   try {
-    mealPlanResult = await callGemini(mealPlanPrompt, apiKey, 16384);
+    mealPlanResult = await callGemini(mealPlanPrompt, apiKey, 65536);
   } catch (e) {
-    throw new Error('Meal plan generation failed: ' + e.message);
+    console.warn('[MealGen] Full 7-day generation failed, trying day-by-day:', e.message);
+    update(65, 'Retrying with day-by-day generation for better results...');
+    const dayResults = [];
+    for (let di = 0; di < weekDates.length; di++) {
+      const wd = weekDates[di];
+      update(65 + Math.round((di / weekDates.length) * 15), `Generating ${wd.day}...`);
+      const dayPrompt = mealPlanPrompt
+        .replace(/Generate a precise 7-day meal plan/, `Generate a 1-day meal plan for ${wd.day} ${wd.date} ONLY`)
+        .replace(/===OUTPUT FORMAT[\s\S]*$/, 
+          `===OUTPUT FORMAT — RETURN ONLY THIS VALID JSON FOR ${wd.day.toUpperCase()} ONLY===\n` +
+          `{"dayName":"${wd.day}","date":"${wd.date}","meals":{"breakfast":{"recipeName":"...","estimatedCost":0,"prepTimeMin":0,"icmrGI":"low","memberPlates":{}},"lunch":{"recipeName":"...","estimatedCost":0,"prepTimeMin":0,"icmrGI":"medium","memberPlates":{}},"dinner":{"recipeName":"...","estimatedCost":0,"prepTimeMin":0,"icmrGI":"low","memberPlates":{}}},"fastingMembers":[],"fastingMealSuggestion":""}`
+        );
+      try {
+        const dayResult = await callGemini(dayPrompt, apiKey, 8192);
+        dayResults.push(dayResult);
+      } catch (dayErr) {
+        console.error(`[MealGen] Day ${wd.day} failed:`, dayErr.message);
+        dayResults.push({
+          dayName: wd.day, date: wd.date,
+          meals: { breakfast: { recipeName: 'Poha', estimatedCost: 30, prepTimeMin: 15, icmrGI: 'medium', memberPlates: {} }, lunch: { recipeName: 'Dal Rice', estimatedCost: 50, prepTimeMin: 30, icmrGI: 'medium', memberPlates: {} }, dinner: { recipeName: 'Roti Sabzi', estimatedCost: 50, prepTimeMin: 30, icmrGI: 'medium', memberPlates: {} } },
+          fastingMembers: [], fastingMealSuggestion: ''
+        });
+      }
+    }
+    mealPlanResult = {
+      days: dayResults,
+      conflictsResolved: ['Plan generated day-by-day due to response size'],
+      nutritionalSummary: { weeklyHighlights: [], warnings: [] }
+    };
   }
 
   // ── PHASE 2: GEMINI CALL 3 — BUFFER ─────────────────────────────────────────
