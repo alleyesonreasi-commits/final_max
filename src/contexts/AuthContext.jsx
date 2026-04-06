@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import { flushSync } from 'react-dom'
 import { supabase } from '../lib/supabase'
 
 const AuthContext = createContext(null)
@@ -37,6 +38,13 @@ export function AuthProvider({ children }) {
         },
       },
     })
+    if (data?.session) {
+      flushSync(() => {
+        setSession(data.session)
+        setUser(data.session.user)
+        setLoading(false)
+      })
+    }
     return { data, error }
   }
 
@@ -46,8 +54,11 @@ export function AuthProvider({ children }) {
       password,
     })
     if (data?.session) {
-      setSession(data.session)
-      setUser(data.session.user)
+      flushSync(() => {
+        setSession(data.session)
+        setUser(data.session.user)
+        setLoading(false)
+      })
     }
     return { data, error }
   }

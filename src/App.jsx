@@ -1,11 +1,18 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { AuthProvider } from './contexts/AuthContext'
+import { AuthProvider, useAuth } from './contexts/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
 import Dashboard from './pages/Dashboard'
 import FamilySetup from './pages/FamilySetup'
 import MealPlanPage from './pages/MealPlanPage'
+import ComingSoon from './pages/ComingSoon'
+
+function CatchAll() {
+  const { user, loading } = useAuth()
+  if (loading) return null
+  return <Navigate to={user ? '/dashboard' : '/login'} replace />
+}
 
 export default function App() {
   return (
@@ -33,7 +40,7 @@ export default function App() {
           />
 
           <Route
-            path="/meal-plan"
+            path="/meal-plan/*"
             element={
               <ProtectedRoute>
                 <MealPlanPage />
@@ -41,8 +48,20 @@ export default function App() {
             }
           />
 
-          <Route path="/" element={<Navigate to="/login" replace />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          {['/chat', '/profile', '/grocery', '/recipes', '/health'].map((path) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <ProtectedRoute>
+                  <ComingSoon />
+                </ProtectedRoute>
+              }
+            />
+          ))}
+
+          <Route path="/" element={<CatchAll />} />
+          <Route path="*" element={<CatchAll />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>
