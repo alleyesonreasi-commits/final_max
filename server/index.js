@@ -229,6 +229,9 @@ Then on the very next line, write the complete JSON object — raw JSON only, NO
 const mealGenRouter = require('./routes/mealGen');
 app.use('/api/meal-gen', mealGenRouter);
 
+const testEngineRouter = require('./routes/testEngine');
+app.use('/api/test-engine', testEngineRouter);
+
 app.listen(PORT, () => {
   console.log(`\n✅ NutriNext API running on port ${PORT}`)
   console.log(`   Sarvam: ${SARVAM_KEY ? '✓ key found' : '✗ MISSING — check .env'}`)

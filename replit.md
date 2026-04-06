@@ -82,7 +82,8 @@ server/
 │   ├── budgetEngine.js          # Regional food cost baselines + budget splitting (staples/perishables/buffer)
 │   └── harmonyScore.js          # Family dietary harmony scoring (0-100)
 ├── routes/
-│   └── mealGen.js               # Meal plan generation API (3 Gemini calls: staples, meals, buffer)
+│   ├── mealGen.js               # Meal plan generation API (3 Gemini calls: staples, meals, buffer)
+│   └── testEngine.js            # Internal engine test routes (ping, OBMP stress test, recipe DB check)
 src/
 ├── lib/
 │   └── supabase.js              # Supabase client initialisation
@@ -98,7 +99,8 @@ src/
 │   ├── RegisterPage.jsx         # Register — uses AuthLayout + FormField
 │   ├── Dashboard.jsx            # Full dashboard (HarmonyRing, MemberCards, QuickActions, BottomNav)
 │   ├── FamilySetup.jsx          # ModeSelect + AI chat + form wizard (protected)
-│   └── MealPlanPage.jsx         # Weekly meal plan generation (context form → progress → results)
+│   ├── MealPlanPage.jsx         # Weekly meal plan generation (context form → progress → results)
+│   └── OBMPTestPage.jsx         # Internal engine test UI (ping, recipe DB, OBMP stress test)
 ├── App.jsx                      # BrowserRouter + route definitions
 ├── main.jsx                     # React entry point
 └── index.css                    # Tailwind v4 @import
@@ -131,6 +133,7 @@ src/
 | `/dashboard` | Protected | Dashboard |
 | `/family-setup` | Protected | FamilySetup (ModeSelect → AI Chat or Form Wizard) |
 | `/meal-plan` | Protected | MealPlanPage (context → generate → results) |
+| `/test-engine` | Public | OBMPTestPage (internal engine test — no auth required) |
 | `/` & `/*` | — | Redirect to `/login` |
 
 ## Family Setup Flow
