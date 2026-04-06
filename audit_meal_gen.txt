@@ -1,11 +1,11 @@
 ══════════════════════════════════════════════════════════════
  NutriNext — Complete Meal Generation Audit
- Generated: 2026-04-06 09:58 UTC
+ Generated: 2026-04-06 10:22 UTC
  Node: v20.20.0
 ══════════════════════════════════════════════════════════════
 
 === FILE: server/engine/conflictEngine.js ===
-Lines: 172
+Lines: 173
 
 'use strict';
 const { detectConflicts } = require('./conflict');
@@ -35,7 +35,7 @@ function normalizeDiet(d) {
 
 function computeConstraintPacket(family, members) {
   members = members.map(m => ({ ...m, dietary_type: normalizeDiet(m.dietary_type) }));
-  const { conflicts, hardConstraints } = detectConflicts(family, members);
+  const { conflicts, hardConstraints, softConstraints } = detectConflicts(family, members);
 
   const nameModMap = computeMemberModifiers(members);
 
@@ -168,6 +168,7 @@ function computeConstraintPacket(family, members) {
     conflictCount: conflicts.length,
     conflicts,
     hardConstraints,
+    softConstraints,
     medicationDirectives,
     memberModifierMap,
   };
@@ -183,7 +184,7 @@ module.exports = {
 === END: server/engine/conflictEngine.js ===
 
 === FILE: server/engine/conflict.js ===
-Lines: 106
+Lines: 122
 
 'use strict';
 const { ICMR_CLINICAL_RULES, ICMR_SODIUM_RULES } = require('./icmrConstants');
@@ -191,6 +192,7 @@ const { ICMR_CLINICAL_RULES, ICMR_SODIUM_RULES } = require('./icmrConstants');
 function detectConflicts(family, members) {
   const conflicts = [];
   const hardConstraints = [];
+  const softConstraints = [];
 
   for (const member of members) {
     // LEVEL 1 — Allergies (absolute, life-threatening)
@@ -220,6 +222,12 @@ function detectConflicts(family, members) {
     }
     if (diet === 'eggetarian') {
       hardConstraints.push(`${member.name} is eggetarian — no meat or fish, eggs are fine.`);
+    }
+
+    // LEVEL 3 — Medication-food interactions
+    const meds = (Array.isArray(member.medications) ? member.medications.join(' ') : member.medications) || '';
+    if (meds.trim()) {
+      conflicts.push({ level: 3, type: 'medication', member: member.name, detail: meds.trim() });
     }
 
     // LEVEL 4 — Clinical conditions (using ICMR-verified directives)
@@ -269,13 +277,22 @@ function detectConflicts(family, members) {
       hardConstraints.push(`SENIOR (60+): ${member.name} is 60+. Soft textures. Easy to chew. Higher calcium and protein needs per ICMR (protein RDA: ${member.gender === 'female' ? '56g' : '62g'}/day).`);
     }
 
-    // LEVEL 5 — Goals
+    // LEVEL 5 — Dietary type / lifestyle goals (soft — overridable by clinical needs)
     const goal = member.primary_goal || 'maintain';
     if (goal === 'weight_loss') {
-      hardConstraints.push(`LEVEL-5 GOAL: ${member.name} is on weight loss. Energy deficit target: 500–750 kcal/day below TDEE (ICMR Guideline 9). Smaller portions (-20%). No fried foods. High-fibre, high-protein (15% of energy per ICMR) meals. Safe loss rate: 0.5 kg/week. Minimum diet: 1000 kcal/day.`);
+      conflicts.push({ level: 5, type: 'goal', member: member.name, detail: 'weight_loss' });
+      softConstraints.push(`LEVEL-5 GOAL: ${member.name} is on weight loss. Energy deficit target: 500–750 kcal/day below TDEE (ICMR Guideline 9). Smaller portions (-20%). No fried foods. High-fibre, high-protein (15% of energy per ICMR) meals. Safe loss rate: 0.5 kg/week. Minimum diet: 1000 kcal/day.`);
     }
     if (goal === 'weight_gain' || goal === 'build_muscle') {
-      hardConstraints.push(`LEVEL-5 GOAL: ${member.name} wants to gain weight/build muscle. Extra protein side (sprouts/boiled egg/paneer). Calorie-dense additions (ghee, nuts, extra dal). Do not reduce portions.`);
+      conflicts.push({ level: 5, type: 'goal', member: member.name, detail: goal });
+      softConstraints.push(`LEVEL-5 GOAL: ${member.name} wants to gain weight/build muscle. Extra protein side (sprouts/boiled egg/paneer). Calorie-dense additions (ghee, nuts, extra dal). Do not reduce portions.`);
+    }
+
+    // LEVEL 6 — Preferences / ingredient dislikes (lowest priority, fully overridable)
+    const dislikes = (member.ingredient_dislikes || []).filter(d => d && d.trim());
+    if (dislikes.length > 0) {
+      conflicts.push({ level: 6, type: 'preference', member: member.name, detail: dislikes.join(', ') });
+      softConstraints.push(`LEVEL-6 PREFERENCE: ${member.name} dislikes ${dislikes.join(', ')}. Avoid these ingredients where possible — this is lowest priority and can be overridden by nutritional needs.`);
     }
   }
 
@@ -287,7 +304,7 @@ function detectConflicts(family, members) {
     hardConstraints.push('NOTE: Family has both vegetarian and non-veg members. Base dish MUST be vegetarian. Non-veg additions provided as optional side/accompaniment for non-veg members only, clearly labelled in memberPlates.');
   }
 
-  return { conflicts, hardConstraints };
+  return { conflicts, hardConstraints, softConstraints };
 }
 
 module.exports = { detectConflicts };
@@ -305,8 +322,8 @@ function getMemberDailyTarget(member) {
   let kcal = target.kcal;
 
   const goal = member.primary_goal || '';
-  if (goal === 'weight_loss')                              kcal = Math.round(kcal * 0.85);
-  if (goal === 'weight_gain' || goal === 'build_muscle')   kcal = Math.round(kcal * 1.15);
+  if (goal === 'weight_loss')                              kcal = Math.max(1000, kcal - 400);
+  if (goal === 'weight_gain' || goal === 'build_muscle')   kcal = kcal + 400;
 
   return {
     memberId:      member.id,
@@ -324,7 +341,7 @@ module.exports = { getMemberDailyTarget };
 === END: server/engine/calorieCalculator.js ===
 
 === FILE: server/engine/icmrConstants.js ===
-Lines: 289
+Lines: 288
 
 'use strict';
 
@@ -362,8 +379,8 @@ const ICMR_CALORIE_TABLE = [
   { label:'Adult Woman Heavy',    ageMin:18,ageMax:59, gender:'female', activity:'heavy',    kcal:2850, proteinG:55,    perKg:false, refWeightKg:55   },
   { label:'Pregnant Woman',      ageMin:18, ageMax:45, gender:'female', activity:'sedentary',kcal:2020, proteinG:72,    perKg:false, refWeightKg:65   },
   { label:'Lactating 0–6m',      ageMin:18, ageMax:45, gender:'female', activity:'any',      kcal:2245, proteinG:77,    perKg:false, refWeightKg:null },
-  { label:'Elderly Man >60y',    ageMin:60, ageMax:120,gender:'male',   activity:'sedentary',kcal:1740, proteinG:62,    perKg:false, refWeightKg:null },
-  { label:'Elderly Woman >60y',  ageMin:60, ageMax:120,gender:'female', activity:'sedentary',kcal:1530, proteinG:56,    perKg:false, refWeightKg:null },
+  { label:'Elderly Man >60y',    ageMin:60, ageMax:120,gender:'male',   activity:'sedentary',kcal:1710, proteinG:62,    perKg:false, refWeightKg:null },
+  { label:'Elderly Woman >60y',  ageMin:60, ageMax:120,gender:'female', activity:'sedentary',kcal:1500, proteinG:56,    perKg:false, refWeightKg:null },
 ];
 
 // Activity level map from profile values to ICMR activity labels
@@ -597,11 +614,10 @@ const ICMR_MACRO_TARGETS = {
 // DGI_2024 Guideline 5 (children section) states "at least one hour" explicitly
 // in two separate sections. This correction is applied in ICMR_CLINICAL_RULES.anaemia.teaIronGapHours.
 //
-// CORRECTION 2: Elderly calorie conflict (display only — not a calculation error).
-// DGI_2024 Table 1.6: Man 1740 kcal / Woman 1530 kcal.
-// DGI_2024 Tables 16.1/16.2: Man 1710 kcal / Woman 1500 kcal.
-// Use 1710/1500 for MEAL GENERATION (this table), 1740/1530 for display only.
-// This file uses 1740/1530 (Table 1.6 values) as the CALORIE_TABLE source.
+// CORRECTION 2 APPLIED: Elderly calorie values updated to Table 16.1/16.2 (1710/1500).
+// DGI_2024 Table 1.6: Man 1740 kcal / Woman 1530 kcal (general reference).
+// DGI_2024 Tables 16.1/16.2: Man 1710 kcal / Woman 1500 kcal (meal planning).
+// This file now uses 1710/1500 per corrections.ts recommendation for meal generation.
 
 module.exports = {
   ICMR_CALORIE_TABLE,
@@ -912,7 +928,7 @@ module.exports = { getRegionalBaseline, splitBudget };
 === END: server/engine/budgetEngine.js ===
 
 === FILE: server/engine/icmrFileReader.js ===
-Lines: 183
+Lines: 180
 
 'use strict';
 const fs   = require('fs');
@@ -1037,14 +1053,11 @@ function getOmega3Block(members) {
 
   if (!needsOmega3) return null;
 
-  // From Part 4 / NIN_2011 Annexure 9
   return `OMEGA-3 ALA SOURCES (ICMR Part 4 / NIN_2011 Annexure 9 — g ALA per 100g):
-Flaxseed (alsi): 22.8g — highest plant source, use 1 tsp/day
-Walnuts (akhrot): 9.1g — add to breakfast
-Mustard oil: 6.0g — preferred cooking oil for Omega-3
-Chia seeds: 17.8g — add to dahi/smoothie
-Soybean oil: 6.8g — good everyday oil choice
-For PCOS/cholesterol members: include flaxseed + walnut daily. Grind flaxseed fresh for best absorption.`;
+Flaxseed / alsi / linseed: 20.0g — highest plant source, use 1 tsp ground/day (NIN_2011 Annexure 9 Page 110)
+Mustard / sarson seeds: 10.0g — use mustard oil as preferred cooking oil (NIN_2011 Annexure 9 Page 109)
+Perilla seeds / bhanjira: 33.0g — highest ALA of any seed if available (NIN_2011 Annexure 9 Page 110)
+For PCOS/cholesterol members: include ground flaxseed daily. Grind fresh for best absorption. Use mustard oil for cooking.`;
 }
 
 /**
@@ -3545,9 +3558,9 @@ export const ICMR_FOOD_INTERACTIONS = [
     food2OrNutrient: "Dietary iron (non-haem / plant iron)",
     effect: "blocks" as const,
     mechanism: "Tannins in tea bind dietary iron and form insoluble iron-tannin complex, making iron unavailable for absorption",
-    minimumSeparationHours: null,
-    practicalRule: "Avoid tea before meals, during meals, and immediately after meals. Do not take tea with iron-folic acid (IFA) supplements. No precise hour-gap given in document — 'soon after a meal' is the stated boundary.",
-    source: "DGI_2024 Guideline 2 Page 18; NIN_2011 Page 1125",
+    minimumSeparationHours: 1,
+    practicalRule: "Avoid tea for at least 1 hour before AND after meals containing iron-rich foods. Do not take tea with iron-folic acid (IFA) supplements. Gap corrected to 1 hour per DGI_2024 Guideline 5 (children section) and Guideline 6.",
+    source: "DGI_2024 Guideline 2 Page 18; Guideline 5 (children); Guideline 6; NIN_2011 Page 1125; corrections.ts CORRECTION_1",
   },
   {
     food1: "Vitamin C-rich foods (guava, pineapple, citrus: lemon, orange, amla/gooseberry)",
@@ -5089,7 +5102,7 @@ export const VERIFICATION_SUMMARY = {
 === END: server/engine/icmr/icmr_nutrition_constants_corrections.ts ===
 
 === FILE: server/routes/mealGen.js ===
-Lines: 614
+Lines: 618
 
 'use strict';
 const express  = require('express');
@@ -5241,7 +5254,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
 
   // ── PHASE 1: DETERMINISTIC ENGINE ────────────────────────────────────────────
   update(15, 'Running conflict detection engine...');
-  const { conflicts, hardConstraints } = detectConflicts(family, members);
+  const { conflicts, hardConstraints, softConstraints } = detectConflicts(family, members);
 
   update(25, 'Calculating medication absorption windows...');
   const membersWithMeds = members.map(m => {
@@ -5259,12 +5272,10 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
   const memberCalorieTargets = {};
   for (const m of members) {
     const icmrTarget = getICMRCalorieTarget(m);
-    // Use Supabase-stored daily_calorie_target if available (calculated during profile setup),
-    // otherwise fall back to ICMR lookup
     memberCalorieTargets[m.name] = {
-      kcal:      m.daily_calorie_target || icmrTarget.kcal,
+      kcal:      icmrTarget.kcal,
       proteinG:  icmrTarget.proteinG,
-      source:    m.daily_calorie_target ? 'profile_calculated' : 'icmr_rda_lookup',
+      source:    'icmr_rda_lookup',
     };
   }
 
@@ -5344,6 +5355,10 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
   const constraintBlock = hardConstraints.length
     ? hardConstraints.map((c, i) => `${i + 1}. ${c}`).join('\n')
     : 'No special constraints.';
+
+  const softBlock = softConstraints.length
+    ? softConstraints.map((c, i) => `${i + 1}. ${c}`).join('\n')
+    : 'No additional goals or preferences.';
 
   const medBlock = medicationDirectives.length
     ? medicationDirectives.join('\n')
@@ -5431,6 +5446,8 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `${constraintBlock}\n\n` +
     `===MEDICATION ABSORPTION WINDOWS — DETERMINISTIC, NEVER VIOLATE===\n` +
     `${medBlock}\n\n` +
+    `===GOALS & PREFERENCES (SOFT — apply where possible, overridable by clinical needs)===\n` +
+    `${softBlock}\n\n` +
     `===FASTING SCHEDULE THIS WEEK===\n` +
     `${fastingBlock}\n\n` +
     `===FASTING PRE-LOADING (ICMR nutrition pre-load before fast days)===\n` +
@@ -6206,10 +6223,10 @@ app.listen(PORT, () => {
 === END: server/index.js ===
 
 === FILE: src/pages/MealPlanPage.jsx ===
-Lines: 919
+Lines: 927
 
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import {
@@ -6265,6 +6282,7 @@ const Bg = () => (
 export default function MealPlanPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
 
   const [state,        setState]        = useState('loading')
   const [family,       setFamily]       = useState(null)
@@ -6352,6 +6370,11 @@ export default function MealPlanPage() {
       const { data: lists } = await supabase
         .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
       setGroceryLists(lists || [])
+      if (location.pathname.endsWith('/context')) {
+        initForm(fam, mems || [])
+        setState('context_form')
+        return
+      }
       setState('view_plan')
       return
     }
@@ -6362,8 +6385,10 @@ export default function MealPlanPage() {
       .maybeSingle()
     setWeeklyCtx(ctx || null)
 
-    if (ctx) { setState('context_review') }
-    else     { initForm(fam, mems || []); setState('context_form') }
+    const wantsContextForm = location.pathname.endsWith('/context')
+
+    if (ctx && !wantsContextForm) { setState('context_review') }
+    else { initForm(fam, mems || []); setState('context_form') }
   }
 
   function initForm(fam, mems) {
@@ -10276,7 +10301,7 @@ create table if not exists grocery_lists (
   meal_plan_id              uuid references meal_plans(id) on delete cascade not null,
   family_id                 uuid references families(id) on delete cascade not null,
   user_id                   uuid references auth.users(id) on delete cascade not null,
-  list_type                 text not null check (list_type in ('staples', 'buffer')),
+  list_type                 text not null check (list_type in ('staples', 'perishables', 'buffer')),
   items                     jsonb not null default '[]',
   total_cost                numeric,
   created_at                timestamptz not null default now(),
@@ -10356,7 +10381,7 @@ create table if not exists grocery_lists (
   meal_plan_id              uuid references meal_plans(id) on delete cascade not null,
   family_id                 uuid references families(id) on delete cascade not null,
   user_id                   uuid references auth.users(id) on delete cascade not null,
-  list_type                 text not null check (list_type in ('staples', 'buffer')),
+  list_type                 text not null check (list_type in ('staples', 'perishables', 'buffer')),
   items                     jsonb not null default '[]',
   total_cost                numeric,
   created_at                timestamptz not null default now(),
@@ -10542,6 +10567,8 @@ Lines: 12
 ./.cache/replit/env/latest.json
 ./.cache/replit/nix/dotreplitenv.json
 ./.cache/replit/nix/env.json
+./.cache/replit/security-scan/dependencyAudit.json
+./.cache/replit/security-scan/maliciousFile.json
 ./.cache/replit/toolchain.json
 ./.cache/typescript/5.9/package.json
 ./.cache/typescript/5.9/package-lock.json
@@ -10600,26 +10627,71 @@ SARVAM_API_KEY
 GEMINI_API_KEY
 
 ══════════════════════════════════════════════════════════════
+ ICMR VALUE TRACEABILITY
+══════════════════════════════════════════════════════════════
+ICMR values are verified present and active in the following chain:
+
+1. ICMR_CALORIE_TABLE (icmrConstants.js L17-39)
+   → getICMRCalorieTarget() (icmrConstants.js L53-82)
+   → mealGen.js L168-176 (always uses ICMR, no frontend override)
+   → calorieCalculator.js L5-13 (±400 kcal flat, min 1000)
+   Elderly values: Man 1710 / Woman 1500 (Correction 2 applied)
+
+2. ICMR_GI_TABLE (icmrConstants.js L92-108)
+   → 14 Indian foods with measured GI from DGI_2024 Annexure III
+   → Referenced in diabetes geminiDirective (rice GI=78, dosa GI=79)
+
+3. ICMR_CLINICAL_RULES (icmrConstants.js L131-200)
+   → 8 conditions: diabetes, hypertension, anaemia, obesity, cholesterol, pcos, hypothyroid, kidney
+   → Each has geminiDirective injected as LEVEL-4 hard constraint
+   → Anaemia: teaIronGapHours = 1 (Correction 1 applied)
+
+4. ICMR_MACRO_TARGETS (icmrConstants.js L250-263)
+   → Carbs 50-55%, Protein 10-15%, Fat 20-30%, Fibre 25g/1000kcal
+   → Sugar <5%, Millets 20-30% of cereals, Cereal:Pulse 3:1
+   → Injected into prompt via icmrMacroContext block
+
+5. ICMR_IRON_RDA + ICMR_IRON_IN_FOODS (icmrConstants.js L219-245)
+   → Iron content per 100g for 13 food groups from Table 1.5
+   → Referenced in anaemia directive
+
+6. ICMR Supplementary Context (icmrFileReader.js)
+   → getCookingRulesBlock(): 10 ICMR cooking rules from Part 3 Section 10
+   → getFoodInteractionWarnings(): anaemia, hypothyroid, kidney, cholesterol, diabetes
+   → getOmega3Block(): Corrected ALA values from Annexure 9 (flaxseed 20.0g, mustard 10.0g, perilla 33.0g)
+   → All injected at end of Gemini meal plan prompt
+
+7. Conflict Level Hierarchy (conflict.js)
+   → L1 Allergy, L2 Religious, L3 Medication, L4 Clinical, L5 Goals, L6 Preferences
+   → L1-L4 → hardConstraints (ABSOLUTE, never violate)
+   → L5-L6 → softConstraints (GOALS & PREFERENCES, overridable)
+
+8. Medication Rules (medicationRules.js)
+   → 12 drugs with food interaction directives
+   → Injected separately as MEDICATION ABSORPTION WINDOWS block
+
+
+══════════════════════════════════════════════════════════════
  VERIFICATION CHECKSUMS
 ══════════════════════════════════════════════════════════════
-server/engine/conflictEngine.js: 172 lines, 6296 bytes
-server/engine/conflict.js: 106 lines, 6162 bytes
-server/engine/calorieCalculator.js: 23 lines, 774 bytes
-server/engine/icmrConstants.js: 289 lines, 16805 bytes
+server/engine/conflictEngine.js: 173 lines, 6334 bytes
+server/engine/conflict.js: 122 lines, 7270 bytes
+server/engine/calorieCalculator.js: 23 lines, 764 bytes
+server/engine/icmrConstants.js: 288 lines, 16775 bytes
 server/engine/medicationRules.js: 93 lines, 6052 bytes
 server/engine/obmp.js: 84 lines, 4021 bytes
 server/engine/harmonyScore.js: 49 lines, 2556 bytes
 server/engine/budgetEngine.js: 43 lines, 1767 bytes
-server/engine/icmrFileReader.js: 183 lines, 7747 bytes
+server/engine/icmrFileReader.js: 180 lines, 7794 bytes
 server/engine/icmr/icmr_nutrition_constants_part1.ts: 846 lines, 46346 bytes
 server/engine/icmr/icmr_nutrition_constants_part2.ts: 1186 lines, 68962 bytes
-server/engine/icmr/icmr_nutrition_constants_part3.ts: 722 lines, 46251 bytes
+server/engine/icmr/icmr_nutrition_constants_part3.ts: 722 lines, 46327 bytes
 server/engine/icmr/icmr_nutrition_constants_part4.ts: 890 lines, 78821 bytes
 server/engine/icmr/icmr_nutrition_constants_corrections.ts: 314 lines, 18644 bytes
-server/routes/mealGen.js: 614 lines, 29763 bytes
+server/routes/mealGen.js: 618 lines, 29846 bytes
 server/routes/testEngine.js: 245 lines, 9587 bytes
 server/index.js: 240 lines, 13525 bytes
-src/pages/MealPlanPage.jsx: 919 lines, 45941 bytes
+src/pages/MealPlanPage.jsx: 927 lines, 46215 bytes
 src/pages/FamilySetup.jsx: 938 lines, 42638 bytes
 src/pages/Dashboard.jsx: 717 lines, 31738 bytes
 src/pages/OBMPTestPage.jsx: 344 lines, 16615 bytes
@@ -10634,8 +10706,8 @@ src/lib/supabase.js: 12 lines, 437 bytes
 src/contexts/AuthContext.jsx: 90 lines, 2188 bytes
 src/App.jsx: 71 lines, 2034 bytes
 src/main.jsx: 10 lines, 234 bytes
-supabase/schema.sql: 122 lines, 7473 bytes
-supabase/migration_meal_plans.sql: 53 lines, 3198 bytes
+supabase/schema.sql: 122 lines, 7488 bytes
+supabase/migration_meal_plans.sql: 53 lines, 3213 bytes
 supabase/migration_weekly_contexts_budgets.sql: 56 lines, 3169 bytes
 vite.config.js: 22 lines, 587 bytes
 package.json: 33 lines, 804 bytes
