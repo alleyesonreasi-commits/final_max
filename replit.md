@@ -175,5 +175,19 @@ npm run dev     # Starts Vite (port 5000) + Express (port 3001) via concurrently
 npm run build   # Production build → dist/
 ```
 
+## Dietary Type Normalization
+The frontend form and AI chat save shorthand values (`strictly_veg`, `jain_veg`, `occasional_nonveg`, `non_veg`) while the engine expects canonical values (`strictly_vegetarian`, `jain_vegetarian`, `occasional_non_veg`, `non_vegetarian`). A `normalizeDiet()` function with `DIET_ALIAS` map is defined in:
+- `server/engine/conflictEngine.js` — normalizes at entry to `computeConstraintPacket()`
+- `server/routes/mealGen.js` — normalizes at entry to `runGeneration()`
+- `server/engine/conflict.js` — normalizes inline before diet comparisons
+Dashboard.jsx and MealPlanPage.jsx handle both forms in label/color maps.
+
+## Jain Exclusion List (canonical)
+All engine files use the same expanded list: onion, garlic, potato, carrot, beet, beetroot, turnip, radish, leek, spring onion, green onion, scallion, ginger. This list appears in:
+- `conflictEngine.js` (hardExclusions + globalExclusions)
+- `conflict.js` (hardConstraints text)
+- `obmp.js` (withheld list)
+- `mealGen.js` (Gemini prompt Rule 11)
+
 ## DO NOT MODIFY
 - AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, Dashboard.jsx, ProtectedRoute.jsx

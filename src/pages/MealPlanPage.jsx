@@ -139,8 +139,8 @@ export default function MealPlanPage() {
         fasting_days_this_week:       [],
         ekadashi_this_week:           false,
         festival_fast_this_week:      false,
-        non_veg_days_this_week:       m.occasional_non_veg_days || [],
-        non_veg_types_this_week:      m.occasional_non_veg_types || [],
+        non_veg_days_this_week:       m.occasional_nonveg_days || m.occasional_non_veg_days || [],
+        non_veg_types_this_week:      m.occasional_nonveg_types || m.occasional_non_veg_types || [],
         tiffin_this_week:             m.tiffin_needed === 'yes_school' || m.tiffin_needed === 'yes_office',
         spice_this_week:              m.spice_tolerance || 'medium',
       }))
@@ -460,7 +460,7 @@ export default function MealPlanPage() {
           const mCtx   = form.memberContexts[idx] || {}
           const isOpen = expandedMember === idx
           const showWeight = mCtx.current_goal_override === 'weight_loss' || mCtx.current_goal_override === 'weight_gain'
-          const isOccNV    = member.dietary_type === 'occasional_non_veg'
+          const isOccNV    = member.dietary_type === 'occasional_non_veg' || member.dietary_type === 'occasional_nonveg'
 
           return (
             <div key={member.id} className={`${glass} overflow-hidden`}>

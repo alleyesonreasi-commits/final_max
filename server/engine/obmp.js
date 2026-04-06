@@ -16,7 +16,7 @@ function computeMemberModifiers(members) {
       pullBefore = `Pull ${member.name}'s portion BEFORE adding onion/garlic to tadka`;
       withheld.push('onion', 'garlic');
     }
-    if (rel === 'jain_rules') withheld.push('potato', 'carrot', 'radish', 'beetroot');
+    if (rel === 'jain_rules') withheld.push('potato', 'carrot', 'radish', 'beetroot', 'turnip', 'ginger', 'leek', 'spring onion', 'scallion');
 
     // Clinical modifications (ICMR-based)
     if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes')) {

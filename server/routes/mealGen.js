@@ -72,9 +72,19 @@ router.get('/status/:jobId', (req, res) => {
   res.json(job);
 });
 
+const DIET_ALIAS = {
+  'jain_veg':         'jain_vegetarian',
+  'strictly_veg':     'strictly_vegetarian',
+  'occasional_nonveg':'occasional_non_veg',
+  'non_veg':          'non_vegetarian',
+};
+function normalizeDiet(d) { return DIET_ALIAS[d] || d || 'mixed'; }
+
 async function runGeneration(jobId, { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, userId, weeklyContextId }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY is not set in .env');
+
+  members = members.map(m => ({ ...m, dietary_type: normalizeDiet(m.dietary_type) }));
 
   const update = (progress, message) =>
     jobs.set(jobId, { ...jobs.get(jobId), progress, message });
@@ -283,10 +293,11 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `that specific member. Never apply one member's condition label (e.g. "Diabetes") ` +
     `to another member who does not have that condition. Check the member name ` +
     `before writing any condition-based note.\n` +
-    `11. JAIN RULES APPLY ONLY TO ROOT VEGETABLES: Jain diet excludes onion, garlic, ` +
-    `potato, carrot, beet, turnip, radish, ginger ONLY. Tomato, capsicum, ` +
-    `cucumber, peas, corn, spinach, and all other vegetables are permitted for ` +
-    `Jain members. Do NOT exclude non-root vegetables for Jain members.\n` +
+    `11. JAIN RULES APPLY ONLY TO ROOT/ALLIUM VEGETABLES: Jain diet excludes ` +
+    `onion, garlic, potato, carrot, beet, turnip, radish, ginger, leek, ` +
+    `spring onion, scallion ONLY. Tomato, capsicum, cucumber, peas, corn, ` +
+    `spinach, and all other above-ground vegetables are permitted for Jain ` +
+    `members. Do NOT exclude non-root vegetables for Jain members.\n` +
     `12. LABEL ACCURACY: When writing a plate note for a Jain member, use the label ` +
     `"Jain" — never "Sattvic". These are different dietary systems. ` +
     `Sattvic applies only to members whose dietary_type or religious_rules ` +

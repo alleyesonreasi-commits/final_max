@@ -17,7 +17,7 @@ function detectConflicts(family, members) {
     const rel = member.religious_cultural_rules || 'none';
     if (rel === 'jain_rules') {
       conflicts.push({ level: 2, type: 'religious', member: member.name, detail: 'Jain — no root vegetables' });
-      hardConstraints.push(`LEVEL-2 ABSOLUTE (JAIN): ${member.name} follows Jain diet. NEVER use root vegetables — onion, garlic, potato, carrot, radish, beetroot, turnip — in ${member.name}'s portion. Pull ${member.name}'s portion BEFORE adding tadka/tempering.`);
+      hardConstraints.push(`LEVEL-2 ABSOLUTE (JAIN): ${member.name} follows Jain diet. NEVER use root vegetables — onion, garlic, potato, carrot, radish, beetroot, turnip, ginger, leek, spring onion, scallion — in ${member.name}'s portion. Pull ${member.name}'s portion BEFORE adding tadka/tempering.`);
     }
     if (rel === 'sattvic_no_onion_no_garlic') {
       hardConstraints.push(`LEVEL-2 ABSOLUTE (SATTVIC): ${member.name} follows sattvic diet. No onion or garlic in ${member.name}'s portion.`);
@@ -26,7 +26,8 @@ function detectConflicts(family, members) {
     if (rel === 'no_pork')  hardConstraints.push(`LEVEL-2 ABSOLUTE: No pork for ${member.name}.`);
 
     // Diet type constraints
-    const diet = member.dietary_type || '';
+    const rawDiet = member.dietary_type || '';
+    const diet = ({ 'jain_veg':'jain_vegetarian', 'strictly_veg':'strictly_vegetarian', 'occasional_nonveg':'occasional_non_veg', 'non_veg':'non_vegetarian' })[rawDiet] || rawDiet;
     if (diet === 'strictly_vegetarian' || diet === 'jain_vegetarian') {
       hardConstraints.push(`LEVEL-2 ABSOLUTE: ${member.name} is strictly vegetarian. Zero meat/fish/eggs in any form for ${member.name}.`);
     }

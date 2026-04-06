@@ -13,7 +13,19 @@ const DIET_HIERARCHY = [
   'mixed',
 ];
 
+const DIET_ALIAS = {
+  'jain_veg':         'jain_vegetarian',
+  'strictly_veg':     'strictly_vegetarian',
+  'occasional_nonveg':'occasional_non_veg',
+  'non_veg':          'non_vegetarian',
+};
+
+function normalizeDiet(d) {
+  return DIET_ALIAS[d] || d || 'mixed';
+}
+
 function computeConstraintPacket(family, members) {
+  members = members.map(m => ({ ...m, dietary_type: normalizeDiet(m.dietary_type) }));
   const { conflicts, hardConstraints } = detectConflicts(family, members);
 
   const nameModMap = computeMemberModifiers(members);
@@ -84,7 +96,7 @@ function computeConstraintPacket(family, members) {
       portionNote = 'Senior portion — soft, easy to chew';
     }
     if (diet === 'jain_vegetarian') {
-      portionNote = 'Jain: No root vegetables (onion/garlic/potato/carrot/beet/radish/ginger). Pull portion before adding these.';
+      portionNote = 'Jain: No root/allium vegetables (onion/garlic/potato/carrot/beet/radish/turnip/ginger/leek/scallion). Pull portion before adding these.';
     }
 
     const warnings = [];

@@ -23,8 +23,9 @@ const LABEL_MAP = {
   build_muscle:'Build Muscle', manage_condition:'Manage Condition', no_goal:'No Goal',
   early_childhood_nutrition:'Early Childhood', healthy_growth:'Healthy Growth',
   senior_nutrition:'Senior Nutrition', strictly_vegetarian:'Strictly Veg',
-  jain_vegetarian:'Jain Veg', eggetarian:'Eggetarian',
-  non_vegetarian:'Non-Veg', occasional_non_veg:'Occ. Non-Veg',
+  strictly_veg:'Strictly Veg', jain_vegetarian:'Jain Veg', jain_veg:'Jain Veg',
+  eggetarian:'Eggetarian', non_vegetarian:'Non-Veg', non_veg:'Non-Veg',
+  occasional_non_veg:'Occ. Non-Veg', occasional_nonveg:'Occ. Non-Veg',
   sedentary:'Sedentary', lightly_active:'Lightly Active',
   moderately_active:'Moderately Active', very_active:'Very Active',
   diabetes:'Diabetes', hypertension:'Hypertension', anaemia:'Anaemia',
@@ -51,10 +52,14 @@ const memberIcon = m => {
 }
 const DIET_COLOR = {
   strictly_vegetarian: 'text-emerald-600 bg-emerald-50/80',
+  strictly_veg:        'text-emerald-600 bg-emerald-50/80',
   jain_vegetarian:     'text-stone-600 bg-stone-50/80',
+  jain_veg:            'text-stone-600 bg-stone-50/80',
   eggetarian:          'text-amber-600 bg-amber-50/80',
   non_vegetarian:      'text-rose-600 bg-rose-50/80',
+  non_veg:             'text-rose-600 bg-rose-50/80',
   occasional_non_veg:  'text-orange-600 bg-orange-50/80',
+  occasional_nonveg:   'text-orange-600 bg-orange-50/80',
 }
 const COND_STYLE = {
   diabetes:        'bg-red-50/80 text-red-600 border-red-100',
