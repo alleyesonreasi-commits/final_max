@@ -1,0 +1,58 @@
+Here are the discrepancies, grouped by severity:
+
+---
+
+## 🔴 Critical (Breaks Flowchart)
+
+**1. Route file name mismatch**
+My prompt created `server/routes/mealPlan.js`. Replit created `server/routes/mealGen.js`. Dashboard's "Generate Plan" button navigates to `/meal-plan/context` → that page calls `/api/meal-plan/generate`. If `server/index.js` mounts mealGen at `/api/meal-gen`, the API call 404s.
+
+**2. `WeeklyContext.jsx` and `MealPlanView.jsx` do NOT exist**
+File list shows only `src/pages/MealPlanPage.jsx` — not the two pages I specified. The flowchart's Phase 1 context input screen is missing entirely. Replit likely built one combined page instead of the two-step flow.
+
+**3. `calorieCalculator.js` — only 23 lines, missing pregnancy additions**
+It calls `getICMRCalorieTarget()` from `icmrConstants.js` but the pregnancy stage additions (T1/T2/T3/lactating) are not applied. The ICMR table has a single generic "Pregnant Woman" row (kcal:2020) — the +350/+600 kcal trimester additions from my spec are absent.
+
+**4. `conflictEngine.js` — `csvDietFilter` field missing from output**
+My spec required `csvDietFilter: ['Vegetarian','Vegan']` in the constraint packet for recipe pool filtering. Replit's version returns `familyStrictDiet` (string) but no `csvDietFilter` array. The recipe pool fetch will fail to filter correctly.
+
+---
+
+## 🟡 Significant (Partially Wrong)
+
+**5. Harmony Score logic is inverted for medications**
+`harmonyScore.js` line 849: adds points (+3 per medication) as a reward for having medications. That's wrong — medications add clinical complexity, they should subtract or stay neutral. My spec deducted points.
+
+**6. `obmp.js` uses member **name** as key, not member ID**
+Line 801: `map[member.name] = {...}`. My spec uses `member.id` as key throughout. If two members have the same name, one overwrites the other. Also breaks the downstream `memberModifierMap[member.id]` lookups in `mealGen.js`.
+
+**7. CKD not split into stages (early/moderate/dialysis)**
+`conflict.js` line 242 treats `kidney_issues` and `ckd` identically. My spec distinguishes `ckd_early`, `ckd_moderate`, `ckd_dialysis` — critical because dialysis requires MORE protein (reversal rule), not less.
+
+**8. PCOS and hypothyroid missing from `conflictEngine.js` warnings block**
+Lines 118-122 only add warnings for diabetes, hypertension, anaemia. PCOS and hypothyroid conditions produce no `warnings[]` in the `memberModifierMap`, so those members get no step-level warnings in recipes.
+
+---
+
+## 🟠 Minor (Cosmetic / Non-blocking)
+
+**9. Activity level key mismatch**
+`icmrConstants.js` uses `activity:'moderate'` and `activity:'heavy'` but `calorieCalculator.js` passes `member.activity_level` which from your DB is `moderately_active` / `very_active`. Lookup will always miss → falls through to wrong calorie row.
+
+**10. `Jain` detection uses `religious_cultural_rules === 'jain_rules'`** (conflict.js line 205) but `conflictEngine.js` checks `dietary_type === 'jain_vegetarian'`. Two different fields — one will always miss.
+
+**11. `recipes` table upload script never created**
+No `scripts/uploadRecipes.js` in the file tree. Your 12,200 recipes are not in Supabase. The recipe pool fetch returns empty → Gemini gets no recipe names → generates hallucinated names.
+
+**12. `MealPlanPage.jsx` imports `supabase` from wrong path**
+File tree shows `src/lib/supabase.js` but my Dashboard code imports from `../supabase`. Check if MealPlanPage uses `../lib/supabase` or `../supabase` — inconsistent pathing causes silent auth failures.
+
+---
+
+## Priority Fix Order
+1. Upload recipes CSV first (11) — nothing works without data
+2. Fix route mounting in `server/index.js` (1)
+3. Create `WeeklyContext.jsx` + `MealPlanView.jsx` (2)
+4. Fix activity level key mapping (9) — wrong calories for every adult
+5. Fix `csvDietFilter` in constraint packet (4)
+6. Fix obmp key to use `member.id` (6)
