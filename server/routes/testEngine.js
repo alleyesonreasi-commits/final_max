@@ -87,8 +87,9 @@ router.post('/obmp', (req, res) => {
       });
     }
 
-    const family  = req.body.family  || STRESS_FAMILY;
-    const members = req.body.members || STRESS_MEMBERS;
+    const body    = req.body || {};
+    const family  = body.family  || STRESS_FAMILY;
+    const members = body.members || STRESS_MEMBERS;
 
     const packet  = computeConstraintPacket(family, members);
     const targets = members.map(m => getMemberDailyTarget(m));

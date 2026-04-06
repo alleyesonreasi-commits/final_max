@@ -203,7 +203,7 @@ export default function OBMPTestPage() {
                     <p className="text-sm text-slate-500">
                       {m.age}yr · {m.diet}
                       {m.conditions.length > 0 && <span className="text-amber-600"> · {m.conditions.join(' + ')}</span>}
-                      {m.medications.length > 0 && <span className="text-purple-600"> · 💊 {m.medications.join(', ')}</span>}
+                      {m.medications && (typeof m.medications === 'string' ? m.medications : m.medications.join(', ')) && <span className="text-purple-600"> · 💊 {typeof m.medications === 'string' ? m.medications : m.medications.join(', ')}</span>}
                     </p>
                   </div>
                   <div className="text-right bg-slate-50 rounded-xl px-4 py-2">
