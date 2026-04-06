@@ -367,10 +367,16 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `Millets ${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_min}–${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_max}% of cereal weight | ` +
     `Cereal:Pulse ratio ${ICMR_MACRO_TARGETS.cerealPulseRatioRecommended}`;
 
+  const hasTaggedPool = recipePool.some(r => r.startsWith('[BASE-OK]') || r.startsWith('[SIDE-ONLY]'));
   const recipePoolBlock = recipePool.length > 0
     ? `===RECIPE POOL — USE ONLY THESE RECIPE NAMES (from 12,771 Indian recipe database)===\n` +
       `You MUST choose recipe names ONLY from this list. Do not invent names not in this list.\n` +
       `If a recipe is unsuitable for a member's constraints, pick the next closest one from the list.\n` +
+      (hasTaggedPool
+        ? `IMPORTANT: Recipes tagged [BASE-OK] can be used as the family base dish. ` +
+          `Recipes tagged [SIDE-ONLY] must ONLY be used as a member-specific side/addition, never as the base dish. ` +
+          `When writing recipeName in your JSON output, use ONLY the recipe name WITHOUT the [BASE-OK] or [SIDE-ONLY] tag prefix.\n`
+        : '') +
       recipePool.join('\n')
     : '===RECIPE POOL===\nNo pool available — generate appropriate Indian recipe names freely.';
 
