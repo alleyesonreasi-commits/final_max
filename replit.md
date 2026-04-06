@@ -122,6 +122,7 @@ src/
 ## Environment Variables (Replit Secrets)
 - `VITE_SUPABASE_URL` — Supabase project URL
 - `VITE_SUPABASE_ANON_KEY` — Supabase anon/public key
+- `SUPABASE_SERVICE_KEY` — Supabase service role key (backend only, bypasses RLS for meal plan saves)
 - `SARVAM_API_KEY` — Sarvam AI key (STT/TTS)
 - `GEMINI_API_KEY` — Google Gemini API key (AI chat)
 
@@ -154,13 +155,17 @@ src/
 ## Database (Supabase)
 - Schema: `supabase/schema.sql` — run in Supabase SQL Editor to create tables
 - Migration for new tables: `supabase/migration_meal_plans.sql`
+- Migration for budget/context tables: `supabase/migration_weekly_contexts_budgets.sql` (monthly_budgets + weekly_contexts)
 - Tables:
   - `families` (household data) + `family_members` (per-member profiles)
+  - `monthly_budgets` (per-month grocery budget with 40/50/10 split)
+  - `weekly_contexts` (per-week meal preferences, member overrides, fasting days)
   - `meal_plans` (generated meal plans with harmony score, days, calorie targets, weekly context)
   - `grocery_lists` (staples + buffer/dry-fruits lists linked to meal_plan_id)
 - RLS enabled: users can only read/write their own data
 - Save flow: Form/AI → Review step → handleSave() → Supabase insert
-- Meal plan flow: Generate → poll status → on completion → auto-save to `meal_plans` + `grocery_lists` tables → show "Plan saved" confirmation
+- Meal plan save: Backend uses `supabaseAdmin` (service role key, bypasses RLS) to insert into `meal_plans` + `grocery_lists` after generation completes
+- Meal plan flow: Budget setup → Weekly context form → Generate → poll status → backend saves to Supabase → frontend reloads from DB
 - On meal plan page mount, loads most recent saved plan from Supabase (if any)
 - All 21 member fields + calorie target are stored, matching form + AI chat exactly
 

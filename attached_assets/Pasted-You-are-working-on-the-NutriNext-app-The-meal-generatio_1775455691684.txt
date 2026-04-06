@@ -1,0 +1,978 @@
+You are working on the NutriNext app. The meal generation shows a plan on screen but fails to save it to the database. Your ONLY job is to fix this by making the backend save to Supabase using the service role key, and updating the frontend to reload from Supabase after generation completes.
+
+DO NOT touch: AuthContext.jsx, supabase.js, FamilySetup.jsx, Dashboard.jsx,
+LoginPage.jsx, RegisterPage.jsx, ProtectedRoute.jsx, App.jsx,
+server/engine/icmrConstants.js, server/engine/icmrFileReader.js,
+server/engine/medicationRules.js, server/engine/conflict.js,
+server/engine/obmp.js, server/engine/budgetEngine.js,
+server/engine/harmonyScore.js.
+
+DO NOT install any new npm packages.
+Follow every task in order. Report build errors EXACTLY — do not guess fixes.
+
+══════════════════════════════════════════════════════════════
+TASK 1: Update server/routes/mealGen.js
+══════════════════════════════════════════════════════════════
+
+Open the existing file server/routes/mealGen.js.
+
+EDIT 1 — Find these lines at the very top of the file (the require block):
+'use strict';
+const express  = require('express');
+const router   = express.Router();
+const fetch    = require('node-fetch');
+
+ADD these two lines IMMEDIATELY AFTER those four lines:
+const { createClient } = require('@supabase/supabase-js');
+const supabaseAdmin = createClient(
+  process.env.VITE_SUPABASE_URL,
+  process.env.SUPABASE_SERVICE_KEY
+);
+
+EDIT 2 — Find the POST /generate route handler. It contains this line:
+  const { family, members, weeklyContext, memberContexts, budget, weekStart } = req.body;
+
+Replace that ENTIRE line with:
+  const { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, weeklyContextId } = req.body;
+
+EDIT 3 — Find where runGeneration is called. It looks like:
+  runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart }).catch(
+
+Replace that entire runGeneration call (just the argument object, not the .catch part) so it reads:
+  runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart, familyId, weeklyContextId }).catch(
+
+EDIT 4 — Find the function signature of runGeneration. It looks like:
+async function runGeneration(jobId, { family, members, weeklyContext, memberContexts, budget, weekStart }) {
+
+Replace it with:
+async function runGeneration(jobId, { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, weeklyContextId }) {
+
+EDIT 5 — Find the very last line inside runGeneration that sets the job to done. It looks like:
+  jobs.set(jobId, { status: 'done', progress: 100, message: 'Plan ready!', result, error: null });
+
+REPLACE that entire line with this block (remove the old line, paste this instead):
+
+  // ── SAVE TO SUPABASE FROM BACKEND (service role — bypasses RLS) ──────────
+  update(97, 'Saving plan to your account...');
+  let savedPlanId = null;
+  try {
+    if (!process.env.VITE_SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
+      throw new Error('VITE_SUPABASE_URL or SUPABASE_SERVICE_KEY is missing from .env — cannot save plan');
+    }
+
+    const fid = familyId || family?.id;
+    const ws  = weekStart || getNextMonday().toISOString().split('T')[0];
+
+    // 1 — Insert meal plan
+    const { data: planRow, error: planErr } = await supabaseAdmin
+      .from('meal_plans')
+      .insert({
+        family_id:           fid,
+        weekly_context_id:   weeklyContextId || null,
+        week_start:          ws,
+        generation_status:   'done',
+        days:                result.mealPlan?.days || [],
+        harmony_score:       result.harmonyScore?.score ?? 80,
+        harmony_breakdown:   result.harmonyScore  || {},
+        conflicts:           { detected: result.conflicts || [], resolved: result.mealPlan?.conflictsResolved || [] },
+        nutritional_summary: result.mealPlan?.nutritionalSummary || {},
+      })
+      .select('id')
+      .single();
+
+    if (planErr) throw new Error('meal_plans insert failed: ' + planErr.message);
+    savedPlanId = planRow.id;
+    console.log('[MealGen] Saved meal_plan id:', savedPlanId);
+
+    // 2 — Insert grocery lists
+    const groceryRows = [];
+    if (result.staplesItems?.length) {
+      groceryRows.push({
+        family_id:            fid,
+        meal_plan_id:         savedPlanId,
+        list_type:            'staples',
+        week_start:           ws,
+        total_estimated_cost: result.staplesItems.reduce((s, i) => s + (Number(i.estimatedCost) || 0), 0),
+        items:                result.staplesItems,
+      });
+    }
+    if (result.bufferItems?.length) {
+      groceryRows.push({
+        family_id:            fid,
+        meal_plan_id:         savedPlanId,
+        list_type:            'buffer',
+        week_start:           ws,
+        total_estimated_cost: result.bufferItems.reduce((s, i) => s + (Number(i.estimatedCost) || 0), 0),
+        items:                result.bufferItems,
+      });
+    }
+    if (groceryRows.length > 0) {
+      const { error: grErr } = await supabaseAdmin.from('grocery_lists').insert(groceryRows);
+      if (grErr) console.warn('[MealGen] grocery_lists insert warning:', grErr.message);
+      else console.log('[MealGen] Saved', groceryRows.length, 'grocery list(s)');
+    }
+
+    result.savedPlanId = savedPlanId;
+    result.weekStart   = ws;
+    console.log('[MealGen] All data saved to Supabase successfully');
+
+  } catch (saveErr) {
+    console.error('[MealGen] Supabase save error:', saveErr.message);
+    // Still mark job done so frontend can show the plan in memory
+    // but include the save error so frontend can display it
+    result.saveError = saveErr.message;
+  }
+
+  jobs.set(jobId, { status: 'done', progress: 100, message: 'Plan ready!', result, error: null });
+
+
+══════════════════════════════════════════════════════════════
+TASK 2: Replace src/pages/MealPlanPage.jsx completely
+══════════════════════════════════════════════════════════════
+
+Find the file src/pages/MealPlanPage.jsx (or src/MealPlanPage.jsx — check both locations).
+Delete ALL of its current contents and replace with this ENTIRE file:
+
+--- BEGIN COMPLETE FILE ---
+
+import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { supabase } from '../supabase'
+import { useAuth } from '../AuthContext'
+import {
+  ChefHat, Wallet, Calendar, Pencil, CheckCircle2,
+  Loader2, Users, RefreshCw, ShoppingCart, ArrowRight,
+  ChevronDown, ChevronUp, Shield, AlertTriangle, Clock
+} from 'lucide-react'
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+function getCurrentWeekStart() {
+  const now = new Date()
+  const day = now.getDay()
+  const diff = day === 0 ? -6 : 1 - day
+  const d = new Date(now)
+  d.setDate(now.getDate() + diff)
+  d.setHours(0, 0, 0, 0)
+  return d.toISOString().split('T')[0]
+}
+function getCurrentMonthYear() {
+  const n = new Date()
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`
+}
+function getDaysInCurrentMonth() {
+  const n = new Date()
+  return new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate()
+}
+function fmt(n) { return `₹${Number(n || 0).toLocaleString('en-IN')}` }
+
+const WEEK_DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
+const GOAL_OPTIONS = [
+  {v:'maintain',l:'Maintain'},{v:'weight_loss',l:'Weight Loss'},
+  {v:'weight_gain',l:'Weight Gain'},{v:'build_muscle',l:'Build Muscle'},
+  {v:'manage_condition',l:'Manage Condition'},
+]
+const DAY_SHORT = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
+
+// ── design tokens ─────────────────────────────────────────────────────────────
+const glass    = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
+const glassDark= 'bg-slate-800/85 backdrop-blur-xl border border-white/10 rounded-[20px]'
+const inputCls = 'w-full px-4 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40'
+const btnGreen = 'px-5 py-3 rounded-2xl font-bold text-sm bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white hover:scale-[1.02] hover:shadow-lg active:scale-95 transition-all duration-200 flex items-center justify-center gap-2'
+const btnGhost = 'px-5 py-3 rounded-2xl font-bold text-sm bg-white/60 border border-white/50 text-slate-700 hover:bg-white/90 transition-all flex items-center justify-center gap-2'
+const chipBase = 'px-4 py-2 rounded-xl text-sm font-semibold border transition-all'
+const chipOn  = 'bg-[#00C58A] text-white border-[#00C58A]'
+const chipOff = 'bg-white/60 text-slate-600 border-white/50 hover:bg-white'
+
+const Bg = () => (
+  <div className="fixed inset-0 -z-10 overflow-hidden">
+    <div className="absolute inset-0 bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]"/>
+    <div className="absolute top-[-20%] left-[-10%] w-[600px] h-[600px] rounded-full bg-[#00C58A]/10 blur-3xl"/>
+    <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] rounded-full bg-cyan-400/10 blur-3xl"/>
+  </div>
+)
+
+// ─────────────────────────────────────────────────────────────────────────────
+export default function MealPlanPage() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
+
+  // states: loading | no_profile | setup_budget | context_form | context_review | generating | view_plan
+  const [state,        setState]        = useState('loading')
+  const [family,       setFamily]       = useState(null)
+  const [members,      setMembers]      = useState([])
+  const [budget,       setBudget]       = useState(null)
+  const [weeklyCtx,    setWeeklyCtx]    = useState(null)
+  const [mealPlan,     setMealPlan]     = useState(null)
+  const [groceryLists, setGroceryLists] = useState([])
+  const [budgetInput,  setBudgetInput]  = useState('')
+  const [form,         setForm]         = useState(null)
+  const [genStatus,    setGenStatus]    = useState({ progress: 5, message: 'Starting...' })
+  const [error,        setError]        = useState('')
+  const [saveError,    setSaveError]    = useState('')
+  const [expandedMember, setExpandedMember] = useState(null)
+  const [activeDay,    setActiveDay]    = useState(0)
+  const pollRef = useRef(null)
+
+  useEffect(() => { if (user) load() }, [user])
+  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
+
+  // ── LOAD ───────────────────────────────────────────────────────────────────
+  async function load() {
+    setState('loading'); setError(''); setSaveError('')
+
+    if (!user?.user_metadata?.profile_complete) { setState('no_profile'); return }
+
+    // Family
+    const { data: fam, error: famErr } = await supabase
+      .from('families').select('*').eq('user_id', user.id).single()
+    if (famErr || !fam) { setState('no_profile'); return }
+    setFamily(fam)
+
+    // Members
+    const { data: mems } = await supabase
+      .from('family_members').select('*').eq('family_id', fam.id).order('age', { ascending: false })
+    setMembers(mems || [])
+
+    // Budget for this month
+    const { data: bud } = await supabase
+      .from('monthly_budgets').select('*')
+      .eq('family_id', fam.id).eq('month_year', getCurrentMonthYear())
+      .maybeSingle()
+    setBudget(bud || null)
+    if (!bud) { setState('setup_budget'); return }
+
+    // Check for existing plan this week
+    const ws = getCurrentWeekStart()
+    const { data: plans } = await supabase
+      .from('meal_plans').select('*')
+      .eq('family_id', fam.id).eq('week_start', ws).eq('generation_status', 'done')
+      .order('created_at', { ascending: false }).limit(1)
+
+    if (plans && plans.length > 0) {
+      setMealPlan(plans[0])
+      const { data: lists } = await supabase
+        .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
+      setGroceryLists(lists || [])
+      setState('view_plan')
+      return
+    }
+
+    // Check for saved weekly context
+    const { data: ctx } = await supabase
+      .from('weekly_contexts').select('*')
+      .eq('family_id', fam.id).eq('week_start', ws)
+      .maybeSingle()
+    setWeeklyCtx(ctx || null)
+
+    if (ctx) { setState('context_review') }
+    else     { initForm(fam, mems || []); setState('context_form') }
+  }
+
+  function initForm(fam, mems) {
+    setForm({
+      eatingOut:           'none',
+      weekdayCookingTime:  'no_limit',
+      weekendCookingTime:  'no_preference',
+      weeklyBudgetOverride:'',
+      specialRequest:      '',
+      memberContexts: mems.map(m => ({
+        member_id:                    m.id,
+        member_name:                  m.name,
+        current_goal_override:        m.primary_goal || 'maintain',
+        current_weight_kg:            '',
+        feeling_this_week:            '',
+        active_medications:           '',
+        health_conditions_this_week:  m.health_conditions || [],
+        fasting_days_this_week:       [],
+        ekadashi_this_week:           false,
+        festival_fast_this_week:      false,
+        non_veg_days_this_week:       m.occasional_non_veg_days || [],
+        non_veg_types_this_week:      m.occasional_non_veg_types || [],
+        tiffin_this_week:             m.tiffin_needed === 'yes_school' || m.tiffin_needed === 'yes_office',
+        spice_this_week:              m.spice_tolerance || 'medium',
+      }))
+    })
+  }
+
+  // ── BUDGET SAVE ────────────────────────────────────────────────────────────
+  async function saveBudget() {
+    const amt = parseFloat(budgetInput)
+    if (!amt || amt < 500) { setError('Enter a valid monthly budget (minimum ₹500)'); return }
+    setError('')
+    const days        = getDaysInCurrentMonth()
+    const staples     = Math.round(amt * 0.40)
+    const perishables = Math.round(amt * 0.50)
+    const buffer      = Math.round(amt * 0.10)
+    const dailyLimit  = Math.round(perishables / days)
+
+    const { data, error: e } = await supabase.from('monthly_budgets').upsert({
+      family_id: family.id, month_year: getCurrentMonthYear(),
+      total_monthly_budget: amt, staples_budget: staples,
+      perishables_budget: perishables, buffer_budget: buffer, daily_perishable_limit: dailyLimit,
+    }, { onConflict: 'family_id,month_year' }).select().single()
+
+    if (e) { setError('Could not save budget: ' + e.message); return }
+    setBudget(data)
+    initForm(family, members)
+    setState('context_form')
+  }
+
+  // ── CONTEXT SAVE ───────────────────────────────────────────────────────────
+  async function saveContextAndGenerate() {
+    setError('')
+    const ws = getCurrentWeekStart()
+    const { data, error: e } = await supabase.from('weekly_contexts').upsert({
+      family_id:             family.id,
+      week_start:            ws,
+      eating_out:            form.eatingOut,
+      weekday_cooking_time:  form.weekdayCookingTime,
+      weekend_cooking_time:  form.weekendCookingTime,
+      weekly_budget_override: form.weeklyBudgetOverride ? parseFloat(form.weeklyBudgetOverride) : null,
+      special_request:       form.specialRequest || null,
+      member_contexts:       form.memberContexts,
+    }, { onConflict: 'family_id,week_start' }).select().single()
+
+    if (e) { setError('Could not save weekly context: ' + e.message); return }
+    setWeeklyCtx(data)
+    startGeneration(data)
+  }
+
+  // ── GENERATION ─────────────────────────────────────────────────────────────
+  async function startGeneration(ctx) {
+    setState('generating'); setError(''); setSaveError('')
+    setGenStatus({ progress: 5, message: 'Loading your family profile...' })
+
+    const days        = getDaysInCurrentMonth()
+    const eatingOut   = ctx.eating_out || 'none'
+    let mult = 1.0
+    if (eatingOut === '1_to_2_times') mult = 0.88
+    else if (eatingOut === 'frequently') mult = 0.72
+    const adj             = Math.round(budget.total_monthly_budget * mult)
+    const perishables     = Math.round(adj * 0.50)
+    const weeklyPerishable= ctx.weekly_budget_override || Math.round((perishables / days) * 7)
+
+    try {
+      const res = await fetch('/api/meal-gen/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          family,
+          members,
+          weeklyContext: ctx,
+          memberContexts: ctx.member_contexts || [],
+          budget: {
+            ...budget,
+            weeklyPerishable,
+            staplesBudget: Math.round(adj * 0.40),
+            bufferBudget:  Math.round(adj * 0.10),
+          },
+          weekStart:       getCurrentWeekStart(),
+          familyId:        family.id,
+          weeklyContextId: ctx.id || null,
+        }),
+      })
+      const body = await res.json()
+      if (body.error) throw new Error(body.error)
+      pollJob(body.jobId)
+    } catch (e) {
+      setError('Failed to start generation: ' + e.message)
+      setState('context_review')
+    }
+  }
+
+  // ── POLLING ────────────────────────────────────────────────────────────────
+  function pollJob(jobId) {
+    if (pollRef.current) clearInterval(pollRef.current)
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/meal-gen/status/${jobId}`)
+        const job = await res.json()
+        setGenStatus({ progress: job.progress || 5, message: job.message || '...' })
+
+        if (job.status === 'done' && job.result) {
+          clearInterval(pollRef.current)
+
+          // Show save error if backend save failed
+          if (job.result.saveError) {
+            setSaveError('⚠️ Plan generated but could not be saved: ' + job.result.saveError +
+              ' — Check that SUPABASE_SERVICE_KEY is set in Replit Secrets.')
+          }
+
+          // Reload from Supabase to get the persisted plan
+          await reloadPlanFromDB()
+        } else if (job.status === 'error') {
+          clearInterval(pollRef.current)
+          setError('Generation failed: ' + (job.error || 'Unknown error'))
+          setState('context_review')
+        }
+      } catch (_) { /* network hiccup — keep polling */ }
+    }, 2500)
+  }
+
+  // ── RELOAD PLAN FROM DB ────────────────────────────────────────────────────
+  async function reloadPlanFromDB() {
+    const ws = getCurrentWeekStart()
+    // Poll Supabase until the plan appears (backend may still be committing)
+    let attempts = 0
+    const maxAttempts = 8
+
+    const tryLoad = async () => {
+      attempts++
+      const { data: plans } = await supabase
+        .from('meal_plans').select('*')
+        .eq('family_id', family.id).eq('week_start', ws).eq('generation_status', 'done')
+        .order('created_at', { ascending: false }).limit(1)
+
+      if (plans && plans.length > 0) {
+        setMealPlan(plans[0])
+        const { data: lists } = await supabase
+          .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
+        setGroceryLists(lists || [])
+        setState('view_plan')
+        return
+      }
+
+      if (attempts < maxAttempts) {
+        setTimeout(tryLoad, 2000)
+      } else {
+        // Plan didn't appear in DB — show error but we have the in-memory result
+        setError('Plan generated but could not be retrieved from database. ' +
+          'Check SUPABASE_SERVICE_KEY in Replit Secrets.')
+        setState('context_review')
+      }
+    }
+
+    await tryLoad()
+  }
+
+  function updateMemberCtx(idx, field, val) {
+    const next = [...form.memberContexts]
+    next[idx] = { ...next[idx], [field]: val }
+    setForm(f => ({ ...f, memberContexts: next }))
+  }
+
+  // ── RENDERS ────────────────────────────────────────────────────────────────
+
+  if (state === 'loading') return (
+    <div className="min-h-screen flex items-center justify-center"><Bg/>
+      <div className="flex flex-col items-center gap-3">
+        <Loader2 className="animate-spin text-[#00C58A]" size={32}/>
+        <p className="text-slate-500 text-sm font-medium">Loading meal plan...</p>
+      </div>
+    </div>
+  )
+
+  if (state === 'no_profile') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-sm w-full text-center`}>
+        <Users className="mx-auto mb-4 text-[#00C58A]" size={40} strokeWidth={1.5}/>
+        <h2 className="text-xl font-black text-slate-800 mb-2">Profile Required</h2>
+        <p className="text-slate-500 text-sm mb-6">Complete your family profile first to unlock meal plans.</p>
+        <button onClick={() => navigate('/family-setup')} className={btnGreen + ' w-full'}>
+          Set Up My Family →
+        </button>
+      </div>
+    </div>
+  )
+
+  if (state === 'setup_budget') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <div className="flex items-center gap-3 mb-5">
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] flex items-center justify-center">
+            <Wallet size={20} className="text-white"/>
+          </div>
+          <div>
+            <h2 className="text-xl font-black text-slate-800">Monthly Grocery Budget</h2>
+            <p className="text-xs text-slate-400">Set once per month · locked after confirmation</p>
+          </div>
+        </div>
+        <p className="text-slate-500 text-sm mb-5 leading-relaxed">
+          Enter your total monthly grocery budget. We auto-split it:
+          <span className="font-semibold text-slate-700"> 40% staples · 50% weekly perishables · 10% dry fruits &amp; buffer.</span>
+        </p>
+        <div className="relative mb-4">
+          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-lg">₹</span>
+          <input type="number" placeholder="e.g. 10000" value={budgetInput}
+            onChange={e => setBudgetInput(e.target.value)}
+            className="w-full pl-9 pr-4 py-3.5 rounded-2xl border border-white/50 bg-white/60 text-slate-800 font-bold text-xl focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"/>
+        </div>
+        {budgetInput && parseFloat(budgetInput) > 0 && (
+          <div className="bg-white/40 rounded-2xl p-4 mb-5 grid grid-cols-3 gap-3 text-center">
+            {[['Staples',0.40],['Perishables',0.50],['Buffer',0.10]].map(([l,p]) => (
+              <div key={l}>
+                <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide">{l}</p>
+                <p className="text-sm font-black text-slate-800">{fmt(parseFloat(budgetInput)*p)}</p>
+                <p className="text-[10px] text-slate-400">{p*100}%</p>
+              </div>
+            ))}
+          </div>
+        )}
+        {error && <p className="text-red-500 text-sm mb-3 font-medium">{error}</p>}
+        <button onClick={saveBudget} className={btnGreen + ' w-full text-base py-4'}>
+          Confirm Budget &amp; Continue →
+        </button>
+      </div>
+    </div>
+  )
+
+  if (state === 'context_review') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <Calendar className="mb-4 text-[#00C58A]" size={32} strokeWidth={1.5}/>
+        <h2 className="text-xl font-black text-slate-800 mb-1">This Week's Plan</h2>
+        <p className="text-slate-400 text-sm mb-6">Week of {getCurrentWeekStart()}</p>
+        {weeklyCtx && (
+          <div className="bg-white/40 rounded-2xl p-4 mb-6 space-y-2 text-sm text-slate-600">
+            <p><span className="font-semibold">Eating out:</span> {weeklyCtx.eating_out || 'none'}</p>
+            <p><span className="font-semibold">Weekday cook time:</span> {weeklyCtx.weekday_cooking_time}</p>
+            {weeklyCtx.special_request && (
+              <p><span className="font-semibold">Special request:</span> {weeklyCtx.special_request}</p>
+            )}
+          </div>
+        )}
+        {saveError && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 mb-4 text-amber-700 text-xs font-medium">
+            {saveError}
+          </div>
+        )}
+        {error && <p className="text-red-500 text-sm mb-3">{error}</p>}
+        <div className="flex flex-col gap-3">
+          <button
+            onClick={() => weeklyCtx ? startGeneration(weeklyCtx) : (initForm(family, members), setState('context_form'))}
+            className={btnGreen + ' w-full text-base py-4'}>
+            <ChefHat size={20}/>
+            {weeklyCtx ? 'Generate Plan (No Changes)' : 'Set Up This Week'}
+          </button>
+          <button onClick={() => { initForm(family, members); setState('context_form') }}
+            className={btnGhost + ' w-full'}>
+            <Pencil size={16}/> Modify This Week's Details
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
+  if (state === 'context_form' && form) return (
+    <div className="min-h-screen"><Bg/>
+      <div className="max-w-2xl mx-auto px-4 py-8 space-y-4">
+        {/* Header */}
+        <div className={`${glass} p-5`}>
+          <h2 className="text-xl font-black text-slate-800">This Week's Details</h2>
+          <p className="text-slate-400 text-sm">Week of {getCurrentWeekStart()}</p>
+        </div>
+
+        {/* Family section */}
+        <div className={`${glass} p-6`}>
+          <h3 className="font-black text-slate-800 mb-4 text-sm uppercase tracking-wide">Family This Week</h3>
+          <div className="space-y-5">
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Eating Out</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['none','None'],['1_to_2_times','1–2 times'],['frequently','Frequently']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,eatingOut:v}))}
+                    className={`${chipBase} ${form.eatingOut===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Weekday Cooking Time</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['under_20_mins','Under 20 min'],['20_40_mins','20–40 min'],['no_limit','No Limit']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,weekdayCookingTime:v}))}
+                    className={`${chipBase} ${form.weekdayCookingTime===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Weekend Cooking</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['quick','Quick'],['elaborate','Elaborate'],['no_preference','No Preference']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,weekendCookingTime:v}))}
+                    className={`${chipBase} ${form.weekendCookingTime===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Special Request (optional)</label>
+              <textarea value={form.specialRequest}
+                onChange={e => setForm(f=>({...f,specialRequest:e.target.value}))}
+                placeholder='e.g. "More protein for Papa", "No rice this week", "Use up the spinach in fridge"'
+                rows={2} className={inputCls + ' resize-none'}/>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">
+                Weekly Budget Override (optional — default: {fmt((budget?.daily_perishable_limit||0)*7)})
+              </label>
+              <div className="relative">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400">₹</span>
+                <input type="number" value={form.weeklyBudgetOverride}
+                  onChange={e => setForm(f=>({...f,weeklyBudgetOverride:e.target.value}))}
+                  placeholder="Leave blank to use calculated amount"
+                  className={inputCls + ' pl-8'}/>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Per-member sections */}
+        {members.map((member, idx) => {
+          const mCtx   = form.memberContexts[idx] || {}
+          const isOpen = expandedMember === idx
+          const showWeight = mCtx.current_goal_override === 'weight_loss' || mCtx.current_goal_override === 'weight_gain'
+          const isOccNV    = member.dietary_type === 'occasional_non_veg'
+
+          return (
+            <div key={member.id} className={`${glass} overflow-hidden`}>
+              <button className="w-full p-5 flex items-center justify-between"
+                onClick={() => setExpandedMember(isOpen ? null : idx)}>
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#00C58A]/15 flex items-center justify-center text-lg">
+                    {member.gender==='female'?'👩':member.gender==='male'?'👨':'🧑'}
+                  </div>
+                  <div className="text-left">
+                    <p className="font-black text-slate-800 text-sm">{member.name}</p>
+                    <p className="text-xs text-slate-400">{member.age}y · {(member.dietary_type||'mixed').replace(/_/g,' ')}</p>
+                  </div>
+                </div>
+                {isOpen ? <ChevronUp size={18} className="text-slate-400"/> : <ChevronDown size={18} className="text-slate-400"/>}
+              </button>
+
+              {isOpen && (
+                <div className="px-5 pb-5 space-y-4 border-t border-white/30 pt-4">
+                  {/* Goal */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Goal This Week</label>
+                    <div className="flex gap-2 flex-wrap">
+                      {GOAL_OPTIONS.map(({v,l}) => (
+                        <button key={v} onClick={() => updateMemberCtx(idx,'current_goal_override',v)}
+                          className={`${chipBase} text-xs ${mCtx.current_goal_override===v?chipOn:chipOff}`}>{l}</button>
+                      ))}
+                    </div>
+                  </div>
+                  {/* Weight update */}
+                  {showWeight && (
+                    <div>
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Current Weight (kg) — any update?</label>
+                      <input type="number" value={mCtx.current_weight_kg||''}
+                        onChange={e => updateMemberCtx(idx,'current_weight_kg',e.target.value)}
+                        placeholder={`Last recorded: ${member.weight_kg||'?'} kg`} className={inputCls}/>
+                    </div>
+                  )}
+                  {/* Feeling */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">How feeling this week? (optional)</label>
+                    <input type="text" value={mCtx.feeling_this_week||''}
+                      onChange={e => updateMemberCtx(idx,'feeling_this_week',e.target.value)}
+                      placeholder="e.g. low energy, bloated, recovering from cold" className={inputCls}/>
+                  </div>
+                  {/* Medications */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-1">Active Medications &amp; Timing</label>
+                    <p className="text-[10px] text-slate-400 mb-2">e.g. "Metformin with breakfast, Iron pill at night"</p>
+                    <input type="text" value={mCtx.active_medications||''}
+                      onChange={e => updateMemberCtx(idx,'active_medications',e.target.value)}
+                      placeholder="Type medication name and when taken" className={inputCls}/>
+                  </div>
+                  {/* Fasting days */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Fasting Days This Week</label>
+                    <div className="flex gap-2 flex-wrap">
+                      {WEEK_DAYS.map((day,di) => {
+                        const on = (mCtx.fasting_days_this_week||[]).includes(day)
+                        return (
+                          <button key={day} onClick={() => {
+                            const curr = mCtx.fasting_days_this_week||[]
+                            updateMemberCtx(idx,'fasting_days_this_week', on?curr.filter(d=>d!==day):[...curr,day])
+                          }} className={`${chipBase} text-xs ${on?'bg-amber-500 text-white border-amber-500':chipOff}`}>
+                            {DAY_SHORT[di]}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  {/* Ekadashi */}
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Ekadashi this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'ekadashi_this_week',!mCtx.ekadashi_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.ekadashi_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.ekadashi_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                  {/* Festival fast */}
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Festival fast this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'festival_fast_this_week',!mCtx.festival_fast_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.festival_fast_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.festival_fast_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                  {/* Occasional non-veg days */}
+                  {isOccNV && (
+                    <div>
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Non-Veg Days This Week</label>
+                      <div className="flex gap-2 flex-wrap">
+                        {WEEK_DAYS.map((day,di) => {
+                          const on = (mCtx.non_veg_days_this_week||[]).includes(day)
+                          return (
+                            <button key={day} onClick={() => {
+                              const curr = mCtx.non_veg_days_this_week||[]
+                              updateMemberCtx(idx,'non_veg_days_this_week', on?curr.filter(d=>d!==day):[...curr,day])
+                            }} className={`${chipBase} text-xs ${on?'bg-orange-500 text-white border-orange-500':chipOff}`}>
+                              {DAY_SHORT[di]}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {/* Tiffin */}
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Tiffin/Lunchbox this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'tiffin_this_week',!mCtx.tiffin_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.tiffin_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.tiffin_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        })}
+
+        {error && <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-red-700 text-sm font-medium">{error}</div>}
+        <button onClick={saveContextAndGenerate} className={btnGreen + ' w-full text-base py-4'}>
+          <ChefHat size={20}/> Save &amp; Generate My 7-Day Plan
+        </button>
+      </div>
+    </div>
+  )
+
+  if (state === 'generating') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] flex items-center justify-center">
+            <ChefHat size={24} className="text-white"/>
+          </div>
+          <div>
+            <h2 className="text-xl font-black text-slate-800">Generating Your Plan</h2>
+            <p className="text-xs text-slate-400">Clinical AI · saves automatically · 30–90 seconds</p>
+          </div>
+        </div>
+        <div className="h-2 bg-slate-100 rounded-full mb-4 overflow-hidden">
+          <div className="h-full bg-gradient-to-r from-[#00C58A] to-cyan-400 rounded-full transition-all duration-1000"
+            style={{ width: `${genStatus.progress}%` }}/>
+        </div>
+        <p className="text-sm text-slate-600 font-semibold mb-6 min-h-[20px]">{genStatus.message}</p>
+        <div className="space-y-2.5">
+          {[
+            [15,'Conflict detection engine'],
+            [25,'Medication absorption windows'],
+            [35,'ICMR calorie targets per member'],
+            [38,'Harmony Score calculation'],
+            [45,'Monthly staples list (Gemini Call 1)'],
+            [60,'21 personalised meals — One Base, Many Plates (Gemini Call 2)'],
+            [82,'Nutritional buffer — dry fruits &amp; seasonal produce (Gemini Call 3)'],
+            [97,'Saving to your account (service role)'],
+          ].map(([threshold, label]) => {
+            const done = genStatus.progress >= threshold
+            return (
+              <div key={label} className={`flex items-center gap-3 text-sm transition-all ${done?'text-slate-700':'text-slate-300'}`}>
+                {done
+                  ? <CheckCircle2 size={16} className="text-[#00C58A] shrink-0"/>
+                  : <div className="w-4 h-4 rounded-full border-2 border-slate-200 shrink-0"/>}
+                <span dangerouslySetInnerHTML={{__html: label}}/>
+              </div>
+            )
+          })}
+        </div>
+        {error && (
+          <div className="mt-5 bg-red-50 rounded-2xl p-4 text-red-700 text-sm font-medium">
+            {error}
+            <button onClick={() => setState('context_review')} className="block mt-2 text-red-600 underline text-xs">Go back</button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  if (state === 'view_plan' && mealPlan) {
+    const days      = mealPlan.days || []
+    const harmony   = mealPlan.harmony_breakdown || {}
+    const conflicts = mealPlan.conflicts || {}
+    const dayData   = days[activeDay]
+    const mealTypes = ['breakfast','lunch','dinner']
+
+    return (
+      <div className="min-h-screen pb-24"><Bg/>
+        <div className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
+
+          {/* Header */}
+          <div className={`${glass} p-5 flex items-center justify-between`}>
+            <div>
+              <h1 className="text-xl font-black text-slate-800">This Week's Plan</h1>
+              <p className="text-xs text-slate-400">Week of {mealPlan.week_start}</p>
+            </div>
+            <button onClick={() => { setState('context_review') }}
+              className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-[#00C58A] transition font-bold">
+              <RefreshCw size={13}/> Regenerate
+            </button>
+          </div>
+
+          {/* Save error warning */}
+          {saveError && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex gap-3">
+              <AlertTriangle size={18} className="text-amber-500 shrink-0 mt-0.5"/>
+              <p className="text-amber-700 text-xs font-medium leading-relaxed">{saveError}</p>
+            </div>
+          )}
+
+          {/* Harmony Score */}
+          <div className={`${glassDark} p-5`}>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Shield size={18} className="text-[#00C58A]"/>
+                <span className="text-white font-black text-sm">Family Harmony Score</span>
+              </div>
+              <span className={`text-xs px-3 py-1 rounded-full font-bold ${
+                harmony.tier==='Excellent'?'bg-green-500/20 text-green-400':
+                harmony.tier==='Good'?'bg-blue-500/20 text-blue-400':'bg-amber-500/20 text-amber-400'
+              }`}>{harmony.tier||'N/A'}</span>
+            </div>
+            <div className="flex items-center gap-5">
+              <div className="relative w-16 h-16 shrink-0">
+                <svg viewBox="0 0 36 36" className="w-16 h-16 -rotate-90">
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="3"/>
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="#00C58A" strokeWidth="3"
+                    strokeDasharray={`${(harmony.score||80)*0.88} 88`} strokeLinecap="round"/>
+                </svg>
+                <span className="absolute inset-0 flex items-center justify-center text-white font-black text-sm">
+                  {harmony.score||80}
+                </span>
+              </div>
+              <div className="flex-1 space-y-1.5">
+                {(harmony.deductions||[]).slice(0,2).map((d,i)=>(
+                  <p key={i} className="text-xs text-red-400">−{d.points} {d.reason}</p>
+                ))}
+                {(harmony.additions||[]).slice(0,2).map((a,i)=>(
+                  <p key={i} className="text-xs text-green-400">+{a.points} {a.reason}</p>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Conflicts resolved */}
+          {(conflicts.resolved||[]).length > 0 && (
+            <div className={`${glass} p-4`}>
+              <p className="text-xs font-black text-[#00C58A] uppercase tracking-wide mb-3">Conflicts Resolved Automatically</p>
+              {(conflicts.resolved||[]).map((c,i)=>(
+                <div key={i} className="flex items-start gap-2 text-sm text-slate-600 mb-1.5">
+                  <CheckCircle2 size={14} className="text-[#00C58A] mt-0.5 shrink-0"/>{c}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Day tabs */}
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {(days.length ? days : WEEK_DAYS.map(d=>({dayName:d}))).map((day,i)=>(
+              <button key={i} onClick={() => setActiveDay(i)}
+                className={`shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                  activeDay===i?'bg-[#00C58A] text-white shadow-lg':'bg-white/60 text-slate-600 border border-white/50'
+                }`}>
+                {(day.dayName||WEEK_DAYS[i]).slice(0,3)}
+              </button>
+            ))}
+          </div>
+
+          {/* Day meals */}
+          {dayData ? mealTypes.map(mealType => {
+            const meal = dayData.meals?.[mealType]
+            if (!meal?.recipeName) return null
+            return (
+              <div key={mealType} className={`${glass} p-5`}>
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <span className="text-[10px] font-black text-[#00C58A] uppercase tracking-widest">{mealType}</span>
+                    <h3 className="text-base font-black text-slate-800 leading-tight">{meal.recipeName}</h3>
+                  </div>
+                  <div className="flex gap-3 text-xs text-slate-400 shrink-0">
+                    {meal.prepTimeMin && <span className="flex items-center gap-1"><Clock size={11}/>{meal.prepTimeMin}m</span>}
+                    {meal.estimatedCost > 0 && <span>₹{meal.estimatedCost}</span>}
+                  </div>
+                </div>
+                {meal.memberPlates && Object.entries(meal.memberPlates).map(([name, plate])=>(
+                  <div key={name} className="mt-3 pl-4 border-l-2 border-[#00C58A]/30">
+                    <p className="text-xs font-black text-slate-700">
+                      {name} <span className="font-normal text-slate-400">{plate.portionNote}</span>
+                    </p>
+                    {(plate.modifications||[]).length>0 && (
+                      <p className="text-xs text-amber-600 mt-0.5">⚠ {plate.modifications.join(' · ')}</p>
+                    )}
+                    {(plate.additives||[]).length>0 && (
+                      <p className="text-xs text-green-600 mt-0.5">+ {plate.additives.join(' · ')}</p>
+                    )}
+                    {plate.clinicalWarning && (
+                      <p className="text-xs text-red-500 mt-0.5 font-semibold">🩺 {plate.clinicalWarning}</p>
+                    )}
+                    {plate.pullBefore && (
+                      <p className="text-xs text-blue-500 mt-0.5">🖐 {plate.pullBefore}</p>
+                    )}
+                  </div>
+                ))}
+                {(dayData.fastingMembers||[]).length > 0 && (
+                  <p className="mt-3 text-xs text-amber-600 bg-amber-50 rounded-xl px-3 py-2">
+                    🌙 {dayData.fastingMembers.join(', ')} fasting — {dayData.fastingMealSuggestion}
+                  </p>
+                )}
+              </div>
+            )
+          }) : (
+            <div className={`${glass} p-8 text-center text-slate-400`}>
+              <p className="font-semibold">No meals for this day.</p>
+            </div>
+          )}
+
+          {/* Grocery lists */}
+          {groceryLists.length > 0 && (
+            <div className={`${glass} p-5`}>
+              <div className="flex items-center gap-2 mb-3">
+                <ShoppingCart size={16} className="text-[#00C58A]"/>
+                <span className="font-black text-slate-800 text-sm">Grocery Lists Generated</span>
+              </div>
+              <div className="flex gap-2 flex-wrap mb-4">
+                {groceryLists.map(list=>(
+                  <div key={list.id} className="bg-white/50 rounded-xl px-3 py-2 text-xs border border-white/60">
+                    <span className="font-black capitalize text-slate-700">{list.list_type}</span>
+                    <span className="text-slate-400 ml-2">{fmt(list.total_estimated_cost)}</span>
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => navigate('/grocery')}
+                className={btnGreen + ' w-full'}>
+                View Full Grocery List <ArrowRight size={15}/>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return null
+}
+
+--- END COMPLETE FILE ---
+
+
+══════════════════════════════════════════════════════════════
+FINAL: Restart the server
+══════════════════════════════════════════════════════════════
+
+Run: npm run dev
+
+Both Vite and Express should start. In the server terminal you should see:
+✅ NutriNext API running on port 5000
+
+If there are build errors, report them EXACTLY as shown — do not guess fixes.

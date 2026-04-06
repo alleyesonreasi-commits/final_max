@@ -2,6 +2,11 @@
 const express  = require('express');
 const router   = express.Router();
 const fetch    = require('node-fetch');
+const { createClient } = require('@supabase/supabase-js');
+const supabaseAdmin = createClient(
+  process.env.VITE_SUPABASE_URL,
+  process.env.SUPABASE_SERVICE_KEY
+);
 const { parseMedications, generateMedicationDirectives } = require('../engine/medicationRules');
 const { detectConflicts }        = require('../engine/conflict');
 const { computeMemberModifiers } = require('../engine/obmp');
@@ -46,13 +51,13 @@ async function callGemini(prompt, apiKey, maxTokens = 8192) {
 
 // POST /api/meal-gen/generate
 router.post('/generate', async (req, res) => {
-  const { family, members, weeklyContext, memberContexts, budget, weekStart } = req.body;
+  const { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, userId, weeklyContextId } = req.body;
   if (!family || !members?.length || !weeklyContext || !budget) {
     return res.status(400).json({ error: 'Missing required fields: family, members, weeklyContext, budget' });
   }
   const jobId = `job_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
   jobs.set(jobId, { status: 'running', progress: 5, message: 'Starting generation...', result: null, error: null });
-  runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart }).catch(err => {
+  runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart, familyId, userId, weeklyContextId }).catch(err => {
     console.error('[MealGen] Fatal error:', err);
     jobs.set(jobId, { status: 'error', progress: 0, message: err.message, result: null, error: err.message });
   });
@@ -66,7 +71,7 @@ router.get('/status/:jobId', (req, res) => {
   res.json(job);
 });
 
-async function runGeneration(jobId, { family, members, weeklyContext, memberContexts, budget, weekStart }) {
+async function runGeneration(jobId, { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, userId, weeklyContextId }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY is not set in .env');
 
@@ -357,6 +362,81 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
       ...(bufferResult.seasonalFruits || []).map(f => ({ ...f, estimatedCost: f.weeklyBudget || 0, category: 'fruits' })),
     ],
   };
+
+  // ── SAVE TO SUPABASE FROM BACKEND (service role — bypasses RLS) ──────────
+  update(97, 'Saving plan to your account...');
+  let savedPlanId = null;
+  try {
+    if (!process.env.VITE_SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
+      throw new Error('VITE_SUPABASE_URL or SUPABASE_SERVICE_KEY is missing from .env — cannot save plan');
+    }
+
+    const fid = familyId || family?.id;
+    const uid = userId || family?.user_id;
+    const ws  = weekStart || getNextMonday().toISOString().split('T')[0];
+
+    if (!uid) throw new Error('No user_id available — cannot save plan');
+
+    // 1 — Insert meal plan
+    const { data: planRow, error: planErr } = await supabaseAdmin
+      .from('meal_plans')
+      .insert({
+        family_id:               fid,
+        user_id:                 uid,
+        week_start:              ws,
+        generation_status:       'done',
+        days:                    result.mealPlan?.days || [],
+        harmony_score:           result.harmonyScore?.score ?? 80,
+        harmony_score_breakdown: result.harmonyScore  || {},
+        conflicts_resolved:      result.mealPlan?.conflictsResolved || [],
+        nutritional_summary:     result.mealPlan?.nutritionalSummary || {},
+        weekly_context:          weeklyContext || {},
+        budget_input:            budget || {},
+        member_calorie_targets:  result.memberCalorieTargets || {},
+      })
+      .select('id')
+      .single();
+
+    if (planErr) throw new Error('meal_plans insert failed: ' + planErr.message);
+    savedPlanId = planRow.id;
+    console.log('[MealGen] Saved meal_plan id:', savedPlanId);
+
+    // 2 — Insert grocery lists
+    const groceryRows = [];
+    if (result.staplesItems?.length) {
+      groceryRows.push({
+        family_id:    fid,
+        user_id:      uid,
+        meal_plan_id: savedPlanId,
+        list_type:    'staples',
+        total_cost:   result.staplesItems.reduce((s, i) => s + (Number(i.estimatedCost) || 0), 0),
+        items:        result.staplesItems,
+      });
+    }
+    if (result.bufferItems?.length) {
+      groceryRows.push({
+        family_id:    fid,
+        user_id:      uid,
+        meal_plan_id: savedPlanId,
+        list_type:    'buffer',
+        total_cost:   result.bufferItems.reduce((s, i) => s + (Number(i.estimatedCost) || 0), 0),
+        items:        result.bufferItems,
+      });
+    }
+    if (groceryRows.length > 0) {
+      const { error: grErr } = await supabaseAdmin.from('grocery_lists').insert(groceryRows);
+      if (grErr) console.warn('[MealGen] grocery_lists insert warning:', grErr.message);
+      else console.log('[MealGen] Saved', groceryRows.length, 'grocery list(s)');
+    }
+
+    result.savedPlanId = savedPlanId;
+    result.weekStart   = ws;
+    console.log('[MealGen] All data saved to Supabase successfully');
+
+  } catch (saveErr) {
+    console.error('[MealGen] Supabase save error:', saveErr.message);
+    result.saveError = saveErr.message;
+  }
 
   jobs.set(jobId, { status: 'done', progress: 100, message: 'Plan ready!', result, error: null });
 }

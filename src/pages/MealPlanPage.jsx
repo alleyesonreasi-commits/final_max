@@ -1,130 +1,206 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import {
-  ArrowLeft, Calendar, Clock, Flame, AlertTriangle,
-  ShoppingCart, Apple, Sparkles, ChevronDown, ChevronUp, Loader2,
-  Heart, Shield, Users, Wallet, TrendingUp, UtensilsCrossed,
-  CheckCircle2, XCircle, Info, RefreshCw, Star
+  ChefHat, Wallet, Calendar, Pencil, CheckCircle2,
+  Loader2, Users, RefreshCw, ShoppingCart, ArrowRight,
+  ChevronDown, ChevronUp, Shield, AlertTriangle, Clock
 } from 'lucide-react'
 
-const glass = 'bg-white/60 backdrop-blur-xl border border-white/70'
-const shadow = 'shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
-const pill = 'rounded-[20px]'
-const card = `${glass} ${shadow} ${pill} transition-all duration-300`
+function getCurrentWeekStart() {
+  const now = new Date()
+  const day = now.getDay()
+  const diff = day === 0 ? -6 : 1 - day
+  const d = new Date(now)
+  d.setDate(now.getDate() + diff)
+  d.setHours(0, 0, 0, 0)
+  return d.toISOString().split('T')[0]
+}
+function getCurrentMonthYear() {
+  const n = new Date()
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`
+}
+function getDaysInCurrentMonth() {
+  const n = new Date()
+  return new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate()
+}
+function fmt(n) { return `₹${Number(n || 0).toLocaleString('en-IN')}` }
 
-const GI_COLORS = { low: 'text-emerald-600 bg-emerald-50', medium: 'text-amber-600 bg-amber-50', high: 'text-red-600 bg-red-50' }
+const WEEK_DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
+const GOAL_OPTIONS = [
+  {v:'maintain',l:'Maintain'},{v:'weight_loss',l:'Weight Loss'},
+  {v:'weight_gain',l:'Weight Gain'},{v:'build_muscle',l:'Build Muscle'},
+  {v:'manage_condition',l:'Manage Condition'},
+]
+const DAY_SHORT = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
 
-const WEEKDAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
+const glass    = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
+const glassDark= 'bg-slate-800/85 backdrop-blur-xl border border-white/10 rounded-[20px]'
+const inputCls = 'w-full px-4 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40'
+const btnGreen = 'px-5 py-3 rounded-2xl font-bold text-sm bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white hover:scale-[1.02] hover:shadow-lg active:scale-95 transition-all duration-200 flex items-center justify-center gap-2'
+const btnGhost = 'px-5 py-3 rounded-2xl font-bold text-sm bg-white/60 border border-white/50 text-slate-700 hover:bg-white/90 transition-all flex items-center justify-center gap-2'
+const chipBase = 'px-4 py-2 rounded-xl text-sm font-semibold border transition-all'
+const chipOn  = 'bg-[#00C58A] text-white border-[#00C58A]'
+const chipOff = 'bg-white/60 text-slate-600 border-white/50 hover:bg-white'
+
+const Bg = () => (
+  <div className="fixed inset-0 -z-10 overflow-hidden">
+    <div className="absolute inset-0 bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]"/>
+    <div className="absolute top-[-20%] left-[-10%] w-[600px] h-[600px] rounded-full bg-[#00C58A]/10 blur-3xl"/>
+    <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] rounded-full bg-cyan-400/10 blur-3xl"/>
+  </div>
+)
 
 export default function MealPlanPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
+
+  const [state,        setState]        = useState('loading')
+  const [family,       setFamily]       = useState(null)
+  const [members,      setMembers]      = useState([])
+  const [budget,       setBudget]       = useState(null)
+  const [weeklyCtx,    setWeeklyCtx]    = useState(null)
+  const [mealPlan,     setMealPlan]     = useState(null)
+  const [groceryLists, setGroceryLists] = useState([])
+  const [budgetInput,  setBudgetInput]  = useState('')
+  const [form,         setForm]         = useState(null)
+  const [genStatus,    setGenStatus]    = useState({ progress: 5, message: 'Starting...' })
+  const [error,        setError]        = useState('')
+  const [saveError,    setSaveError]    = useState('')
+  const [expandedMember, setExpandedMember] = useState(null)
+  const [activeDay,    setActiveDay]    = useState(0)
   const pollRef = useRef(null)
-  const savePlanRef = useRef(null)
-  const saveInFlightRef = useRef(false)
 
-  const [step, setStep] = useState('context')
-  const [family, setFamily] = useState(null)
-  const [members, setMembers] = useState([])
-  const [loading, setLoading] = useState(true)
+  useEffect(() => { if (user) load() }, [user])
+  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
 
-  const [weeklyContext, setWeeklyContext] = useState({
-    weekday_cooking_time: 'under_30',
-    weekend_cooking_time: 'no_preference',
-    eating_out: 'none',
-    special_request: '',
-    weekly_budget_override: '',
-  })
-  const [memberContexts, setMemberContexts] = useState([])
-  const [budget, setBudget] = useState({ total_monthly_budget: '' })
+  async function load() {
+    setState('loading'); setError(''); setSaveError('')
 
-  const [jobId, setJobId] = useState(null)
-  const [progress, setProgress] = useState(0)
-  const [statusMsg, setStatusMsg] = useState('')
-  const [result, setResult] = useState(null)
-  const [error, setError] = useState(null)
+    if (!user?.user_metadata?.profile_complete) { setState('no_profile'); return }
 
-  const [selectedDay, setSelectedDay] = useState(0)
-  const [expandedMeal, setExpandedMeal] = useState(null)
-  const [activeTab, setActiveTab] = useState('meals')
-  const [savedToDb, setSavedToDb] = useState(false)
-  const [saveError, setSaveError] = useState(null)
+    const { data: fam, error: famErr } = await supabase
+      .from('families').select('*').eq('user_id', user.id).single()
+    if (famErr || !fam) { setState('no_profile'); return }
+    setFamily(fam)
 
-  useEffect(() => {
-    if (!user) return
-    async function load() {
-      setLoading(true)
-      const { data: fam } = await supabase
-        .from('families')
-        .select('*')
-        .eq('user_id', user.id)
-        .single()
-      if (!fam) { setLoading(false); return }
-      setFamily(fam)
-      const { data: mems } = await supabase
-        .from('family_members')
-        .select('*')
-        .eq('family_id', fam.id)
-        .order('created_at')
-      setMembers(mems || [])
-      setMemberContexts((mems || []).map(m => ({
-        member_id: m.id,
-        member_name: m.name,
-        feeling_this_week: 'normal',
-        current_goal_override: '',
-        active_medications: '',
-        fasting_days_this_week: [],
-        ekadashi_this_week: false,
-        festival_fast_this_week: false,
-      })))
-      setBudget({ total_monthly_budget: '' })
+    const { data: mems } = await supabase
+      .from('family_members').select('*').eq('family_id', fam.id).order('age', { ascending: false })
+    setMembers(mems || [])
 
-      try {
-        const { data: plans } = await supabase
-          .from('meal_plans')
-          .select('*')
-          .eq('family_id', fam.id)
-          .order('created_at', { ascending: false })
-          .limit(1)
+    const { data: bud } = await supabase
+      .from('monthly_budgets').select('*')
+      .eq('family_id', fam.id).eq('month_year', getCurrentMonthYear())
+      .maybeSingle()
+    setBudget(bud || null)
+    if (!bud) { setState('setup_budget'); return }
 
-        if (plans && plans.length > 0) {
-          const p = plans[0]
-          const { data: groceries } = await supabase
-            .from('grocery_lists')
-            .select('*')
-            .eq('meal_plan_id', p.id)
+    const ws = getCurrentWeekStart()
+    const { data: plans } = await supabase
+      .from('meal_plans').select('*')
+      .eq('family_id', fam.id).eq('week_start', ws).eq('generation_status', 'done')
+      .order('created_at', { ascending: false }).limit(1)
 
-          const staplesRow = groceries?.find(g => g.list_type === 'staples')
-          const bufferRow = groceries?.find(g => g.list_type === 'buffer')
-
-          setResult({
-            mealPlan: {
-              days: p.days,
-              conflictsResolved: p.conflicts_resolved,
-              nutritionalSummary: p.nutritional_summary,
-            },
-            harmonyScore: p.harmony_score_breakdown,
-            memberCalorieTargets: p.member_calorie_targets,
-            staplesItems: staplesRow?.items || [],
-            bufferItems: bufferRow?.items || [],
-          })
-          setSavedToDb(true)
-          setStep('result')
-        }
-      } catch (_) {}
-
-      setLoading(false)
+    if (plans && plans.length > 0) {
+      setMealPlan(plans[0])
+      const { data: lists } = await supabase
+        .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
+      setGroceryLists(lists || [])
+      setState('view_plan')
+      return
     }
-    load()
-  }, [user])
 
-  const startGeneration = async () => {
-    setError(null)
-    setStep('generating')
-    setProgress(5)
-    setStatusMsg('Starting generation...')
+    const { data: ctx } = await supabase
+      .from('weekly_contexts').select('*')
+      .eq('family_id', fam.id).eq('week_start', ws)
+      .maybeSingle()
+    setWeeklyCtx(ctx || null)
+
+    if (ctx) { setState('context_review') }
+    else     { initForm(fam, mems || []); setState('context_form') }
+  }
+
+  function initForm(fam, mems) {
+    setForm({
+      eatingOut:           'none',
+      weekdayCookingTime:  'no_limit',
+      weekendCookingTime:  'no_preference',
+      weeklyBudgetOverride:'',
+      specialRequest:      '',
+      memberContexts: mems.map(m => ({
+        member_id:                    m.id,
+        member_name:                  m.name,
+        current_goal_override:        m.primary_goal || 'maintain',
+        current_weight_kg:            '',
+        feeling_this_week:            '',
+        active_medications:           '',
+        health_conditions_this_week:  m.health_conditions || [],
+        fasting_days_this_week:       [],
+        ekadashi_this_week:           false,
+        festival_fast_this_week:      false,
+        non_veg_days_this_week:       m.occasional_non_veg_days || [],
+        non_veg_types_this_week:      m.occasional_non_veg_types || [],
+        tiffin_this_week:             m.tiffin_needed === 'yes_school' || m.tiffin_needed === 'yes_office',
+        spice_this_week:              m.spice_tolerance || 'medium',
+      }))
+    })
+  }
+
+  async function saveBudget() {
+    const amt = parseFloat(budgetInput)
+    if (!amt || amt < 500) { setError('Enter a valid monthly budget (minimum ₹500)'); return }
+    setError('')
+    const days        = getDaysInCurrentMonth()
+    const staples     = Math.round(amt * 0.40)
+    const perishables = Math.round(amt * 0.50)
+    const buffer      = Math.round(amt * 0.10)
+    const dailyLimit  = Math.round(perishables / days)
+
+    const { data, error: e } = await supabase.from('monthly_budgets').upsert({
+      family_id: family.id, month_year: getCurrentMonthYear(),
+      total_monthly_budget: amt, staples_budget: staples,
+      perishables_budget: perishables, buffer_budget: buffer, daily_perishable_limit: dailyLimit,
+    }, { onConflict: 'family_id,month_year' }).select().single()
+
+    if (e) { setError('Could not save budget: ' + e.message); return }
+    setBudget(data)
+    initForm(family, members)
+    setState('context_form')
+  }
+
+  async function saveContextAndGenerate() {
+    setError('')
+    const ws = getCurrentWeekStart()
+    const { data, error: e } = await supabase.from('weekly_contexts').upsert({
+      family_id:             family.id,
+      week_start:            ws,
+      eating_out:            form.eatingOut,
+      weekday_cooking_time:  form.weekdayCookingTime,
+      weekend_cooking_time:  form.weekendCookingTime,
+      weekly_budget_override: form.weeklyBudgetOverride ? parseFloat(form.weeklyBudgetOverride) : null,
+      special_request:       form.specialRequest || null,
+      member_contexts:       form.memberContexts,
+    }, { onConflict: 'family_id,week_start' }).select().single()
+
+    if (e) { setError('Could not save weekly context: ' + e.message); return }
+    setWeeklyCtx(data)
+    startGeneration(data)
+  }
+
+  async function startGeneration(ctx) {
+    setState('generating'); setError(''); setSaveError('')
+    setGenStatus({ progress: 5, message: 'Loading your family profile...' })
+
+    const days        = getDaysInCurrentMonth()
+    const eatingOut   = ctx.eating_out || 'none'
+    let mult = 1.0
+    if (eatingOut === '1_to_2_times') mult = 0.88
+    else if (eatingOut === 'frequently') mult = 0.72
+    const adj             = Math.round(budget.total_monthly_budget * mult)
+    const perishables     = Math.round(adj * 0.50)
+    const weeklyPerishable= ctx.weekly_budget_override || Math.round((perishables / days) * 7)
+
     try {
       const res = await fetch('/api/meal-gen/generate', {
         method: 'POST',
@@ -132,591 +208,581 @@ export default function MealPlanPage() {
         body: JSON.stringify({
           family,
           members,
-          weeklyContext,
-          memberContexts,
-          budget: { total_monthly_budget: parseInt(budget.total_monthly_budget) || 12000 },
+          weeklyContext: ctx,
+          memberContexts: ctx.member_contexts || [],
+          budget: {
+            ...budget,
+            weeklyPerishable,
+            staplesBudget: Math.round(adj * 0.40),
+            bufferBudget:  Math.round(adj * 0.10),
+          },
+          weekStart:       getCurrentWeekStart(),
+          familyId:        family.id,
+          userId:          user.id,
+          weeklyContextId: ctx.id || null,
         }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Generation failed')
-      setJobId(data.jobId)
-      pollRef.current = setInterval(() => pollStatus(data.jobId), 2000)
+      const body = await res.json()
+      if (body.error) throw new Error(body.error)
+      pollJob(body.jobId)
     } catch (e) {
-      setError(e.message)
-      setStep('context')
+      setError('Failed to start generation: ' + e.message)
+      setState('context_review')
     }
   }
 
-  const pollStatus = useCallback(async (id) => {
-    try {
-      const res = await fetch(`/api/meal-gen/status/${id}`)
-      const data = await res.json()
-      setProgress(data.progress || 0)
-      setStatusMsg(data.message || '')
-      if (data.status === 'done') {
-        clearInterval(pollRef.current)
-        setResult(data.result)
-        setSavedToDb(false)
-        setStep('result')
-        if (savePlanRef.current) savePlanRef.current(data.result)
-      } else if (data.status === 'error') {
-        clearInterval(pollRef.current)
-        setError(data.error || 'Generation failed')
-        setStep('context')
-      }
-    } catch (_) {}
-  }, [])
+  function pollJob(jobId) {
+    if (pollRef.current) clearInterval(pollRef.current)
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/meal-gen/status/${jobId}`)
+        const job = await res.json()
+        setGenStatus({ progress: job.progress || 5, message: job.message || '...' })
 
-  useEffect(() => {
-    return () => { if (pollRef.current) clearInterval(pollRef.current) }
-  }, [])
+        if (job.status === 'done' && job.result) {
+          clearInterval(pollRef.current)
 
-  const updateMemberCtx = (idx, field, value) => {
-    setMemberContexts(prev => {
-      const copy = [...prev]
-      copy[idx] = { ...copy[idx], [field]: value }
-      return copy
-    })
+          if (job.result.saveError) {
+            setSaveError('Plan generated but could not be saved: ' + job.result.saveError +
+              ' — Check that SUPABASE_SERVICE_KEY is set in Replit Secrets.')
+          }
+
+          await reloadPlanFromDB()
+        } else if (job.status === 'error') {
+          clearInterval(pollRef.current)
+          setError('Generation failed: ' + (job.error || 'Unknown error'))
+          setState('context_review')
+        }
+      } catch (_) {}
+    }, 2500)
   }
 
-  const toggleFastDay = (idx, day) => {
-    setMemberContexts(prev => {
-      const copy = [...prev]
-      const days = [...(copy[idx].fasting_days_this_week || [])]
-      const i = days.indexOf(day)
-      if (i >= 0) days.splice(i, 1); else days.push(day)
-      copy[idx] = { ...copy[idx], fasting_days_this_week: days }
-      return copy
-    })
-  }
+  async function reloadPlanFromDB() {
+    const ws = getCurrentWeekStart()
+    let attempts = 0
+    const maxAttempts = 8
 
-  const getNextMonday = () => {
-    const d = new Date()
-    const day = d.getDay()
-    const diff = day === 0 ? 1 : 8 - day
-    d.setDate(d.getDate() + diff)
-    return d.toISOString().split('T')[0]
-  }
+    const tryLoad = async () => {
+      attempts++
+      const { data: plans } = await supabase
+        .from('meal_plans').select('*')
+        .eq('family_id', family.id).eq('week_start', ws).eq('generation_status', 'done')
+        .order('created_at', { ascending: false }).limit(1)
 
-  const savePlanToSupabase = async (genResult) => {
-    if (!user || !family) return
-    if (saveInFlightRef.current) return
-    saveInFlightRef.current = true
-    setSaveError(null)
-    try {
-      const planRow = {
-        family_id: family.id,
-        user_id: user.id,
-        week_start: getNextMonday(),
-        days: genResult.mealPlan?.days || [],
-        conflicts_resolved: genResult.mealPlan?.conflictsResolved || [],
-        nutritional_summary: genResult.mealPlan?.nutritionalSummary || {},
-        harmony_score: genResult.harmonyScore?.score ?? null,
-        harmony_score_breakdown: genResult.harmonyScore || {},
-        member_calorie_targets: genResult.memberCalorieTargets || {},
-        weekly_context: weeklyContext,
-        budget_input: budget,
-        generation_status: 'done',
-        special_request: weeklyContext.special_request || null,
+      if (plans && plans.length > 0) {
+        setMealPlan(plans[0])
+        const { data: lists } = await supabase
+          .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
+        setGroceryLists(lists || [])
+        setState('view_plan')
+        return
       }
 
-      const { data: plan, error: planErr } = await supabase
-        .from('meal_plans')
-        .insert(planRow)
-        .select('id')
-        .single()
-
-      if (planErr) throw planErr
-
-      const groceryRows = []
-      if (genResult.staplesItems?.length) {
-        groceryRows.push({
-          meal_plan_id: plan.id,
-          family_id: family.id,
-          user_id: user.id,
-          list_type: 'staples',
-          items: genResult.staplesItems,
-          total_cost: genResult.staplesItems.reduce((s, i) => s + (i.estimatedCost || 0), 0),
-        })
+      if (attempts < maxAttempts) {
+        setTimeout(tryLoad, 2000)
+      } else {
+        setError('Plan generated but could not be retrieved from database. ' +
+          'Check SUPABASE_SERVICE_KEY in Replit Secrets.')
+        setState('context_review')
       }
-      if (genResult.bufferItems?.length) {
-        groceryRows.push({
-          meal_plan_id: plan.id,
-          family_id: family.id,
-          user_id: user.id,
-          list_type: 'buffer',
-          items: genResult.bufferItems,
-          total_cost: genResult.bufferItems.reduce((s, i) => s + (i.estimatedCost || 0), 0),
-        })
-      }
-
-      if (groceryRows.length > 0) {
-        const { error: grocErr } = await supabase.from('grocery_lists').insert(groceryRows)
-        if (grocErr) throw grocErr
-      }
-
-      setSavedToDb(true)
-    } catch (e) {
-      console.error('Failed to save meal plan:', e)
-      setSaveError(e.message || 'Failed to save plan')
-      saveInFlightRef.current = false
     }
-  }
-  savePlanRef.current = savePlanToSupabase
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50 flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-[#00C58A]" />
+    await tryLoad()
+  }
+
+  function updateMemberCtx(idx, field, val) {
+    const next = [...form.memberContexts]
+    next[idx] = { ...next[idx], [field]: val }
+    setForm(f => ({ ...f, memberContexts: next }))
+  }
+
+  if (state === 'loading') return (
+    <div className="min-h-screen flex items-center justify-center"><Bg/>
+      <div className="flex flex-col items-center gap-3">
+        <Loader2 className="animate-spin text-[#00C58A]" size={32}/>
+        <p className="text-slate-500 text-sm font-medium">Loading meal plan...</p>
       </div>
-    )
-  }
+    </div>
+  )
 
-  if (!family || !members.length) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50 flex items-center justify-center p-4">
-        <div className={`${card} p-8 text-center max-w-md`}>
-          <Users className="w-12 h-12 text-[#00C58A] mx-auto mb-4" />
-          <h2 className="text-xl font-semibold text-slate-800 mb-2">Family Profile Required</h2>
-          <p className="text-slate-500 mb-6">Set up your family profile first to generate personalised meal plans.</p>
-          <button onClick={() => navigate('/family-setup')}
-            className="px-6 py-3 bg-[#00C58A] text-white rounded-2xl font-medium hover:bg-[#00956A] transition-colors">
-            Set Up Family
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  if (step === 'generating') {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50 flex items-center justify-center p-4">
-        <div className={`${card} p-8 max-w-lg w-full text-center`}>
-          <div className="relative w-24 h-24 mx-auto mb-6">
-            <svg className="w-24 h-24 -rotate-90" viewBox="0 0 96 96">
-              <circle cx="48" cy="48" r="42" fill="none" stroke="#e2e8f0" strokeWidth="6" />
-              <circle cx="48" cy="48" r="42" fill="none" stroke="#00C58A" strokeWidth="6"
-                strokeDasharray={`${2 * Math.PI * 42}`}
-                strokeDashoffset={`${2 * Math.PI * 42 * (1 - progress / 100)}`}
-                strokeLinecap="round" className="transition-all duration-500" />
-            </svg>
-            <span className="absolute inset-0 flex items-center justify-center text-lg font-bold text-[#00C58A]">
-              {progress}%
-            </span>
-          </div>
-          <h2 className="text-xl font-semibold text-slate-800 mb-2">Generating Your Meal Plan</h2>
-          <p className="text-slate-500 text-sm mb-4">{statusMsg}</p>
-          <div className="flex items-center justify-center gap-2 text-xs text-slate-400">
-            <Shield className="w-3.5 h-3.5" />
-            <span>ICMR-NIN Guidelines Applied</span>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (step === 'result' && result) {
-    const days = result.mealPlan?.days || []
-    const day = days[selectedDay]
-    const harmony = result.harmonyScore || {}
-    const calorieTargets = result.memberCalorieTargets || {}
-
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50">
-        <div className="max-w-4xl mx-auto px-4 py-6">
-          <div className="flex items-center gap-3 mb-6">
-            <button onClick={() => navigate('/dashboard')}
-              className="w-10 h-10 rounded-2xl bg-white/60 backdrop-blur-xl border border-white/70 flex items-center justify-center hover:bg-white/80 transition-colors">
-              <ArrowLeft className="w-5 h-5 text-slate-700" />
-            </button>
-            <div className="flex-1">
-              <h1 className="text-xl font-bold text-slate-800">Your Meal Plan</h1>
-              <p className="text-xs text-slate-500">ICMR-NIN personalised for your family</p>
-            </div>
-            <button onClick={() => { setStep('context'); setResult(null); setError(null); setSavedToDb(false); setSaveError(null); saveInFlightRef.current = false }}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-[#00C58A]/10 text-[#00C58A] text-sm font-medium hover:bg-[#00C58A]/20 transition-colors">
-              <RefreshCw className="w-4 h-4" /> New Plan
-            </button>
-          </div>
-
-          {harmony.score != null && (
-            <div className={`${card} p-4 mb-4`}>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${
-                    harmony.score >= 90 ? 'bg-emerald-50 text-emerald-600' :
-                    harmony.score >= 75 ? 'bg-blue-50 text-blue-600' :
-                    harmony.score >= 60 ? 'bg-amber-50 text-amber-600' : 'bg-red-50 text-red-600'
-                  }`}>
-                    <Heart className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-slate-800">Family Harmony Score</p>
-                    <p className="text-xs text-slate-500">{harmony.tier} — {harmony.summary?.split('—')[1]?.trim().slice(0, 80) || ''}</p>
-                  </div>
-                </div>
-                <span className="text-2xl font-bold text-slate-800">{harmony.score}<span className="text-sm text-slate-400">/100</span></span>
-              </div>
-            </div>
-          )}
-
-          {savedToDb && (
-            <div className="mb-3 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-              <p className="text-xs text-emerald-700">Plan saved to your account</p>
-            </div>
-          )}
-
-          {saveError && (
-            <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
-              <p className="text-xs text-amber-700">Could not save plan: {saveError}</p>
-            </div>
-          )}
-
-          <div className="flex gap-2 mb-4 overflow-x-auto pb-2 scrollbar-hide">
-            {['meals', 'staples', 'buffer', 'calories'].map(tab => (
-              <button key={tab} onClick={() => setActiveTab(tab)}
-                className={`px-4 py-2 rounded-2xl text-sm font-medium whitespace-nowrap transition-colors ${
-                  activeTab === tab
-                    ? 'bg-[#00C58A] text-white'
-                    : 'bg-white/60 text-slate-600 hover:bg-white/80'
-                }`}>
-                {tab === 'meals' ? 'Weekly Meals' : tab === 'staples' ? 'Monthly Staples' : tab === 'buffer' ? 'Dry Fruits & Fruits' : 'ICMR Targets'}
-              </button>
-            ))}
-          </div>
-
-          {activeTab === 'meals' && (
-            <>
-              <div className="flex gap-2 mb-4 overflow-x-auto pb-2 scrollbar-hide">
-                {days.map((d, i) => (
-                  <button key={i} onClick={() => setSelectedDay(i)}
-                    className={`px-3 py-2 rounded-2xl text-xs font-medium whitespace-nowrap transition-colors ${
-                      selectedDay === i
-                        ? 'bg-slate-800 text-white'
-                        : 'bg-white/60 text-slate-600 hover:bg-white/80'
-                    }`}>
-                    {d.dayName?.slice(0, 3)}
-                  </button>
-                ))}
-              </div>
-
-              {day && Object.entries(day.meals || {}).map(([slot, meal]) => (
-                <div key={slot} className={`${card} p-4 mb-3`}>
-                  <button onClick={() => setExpandedMeal(expandedMeal === slot ? null : slot)}
-                    className="w-full flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#00C58A]/20 to-teal-100 flex items-center justify-center">
-                        {slot === 'breakfast' ? <Flame className="w-5 h-5 text-[#00C58A]" /> :
-                         slot === 'lunch' ? <UtensilsCrossed className="w-5 h-5 text-[#00C58A]" /> :
-                         <Star className="w-5 h-5 text-[#00C58A]" />}
-                      </div>
-                      <div className="text-left">
-                        <p className="text-xs text-slate-400 uppercase font-medium">{slot}</p>
-                        <p className="text-sm font-semibold text-slate-800">{meal.recipeName}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {meal.icmrGI && (
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${GI_COLORS[meal.icmrGI] || ''}`}>
-                          GI: {meal.icmrGI}
-                        </span>
-                      )}
-                      {meal.prepTimeMin > 0 && (
-                        <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
-                          <Clock className="w-3 h-3" />{meal.prepTimeMin}m
-                        </span>
-                      )}
-                      {expandedMeal === slot ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
-                    </div>
-                  </button>
-
-                  {expandedMeal === slot && meal.memberPlates && (
-                    <div className="mt-3 pt-3 border-t border-white/40 space-y-2">
-                      {Object.entries(meal.memberPlates).map(([name, plate]) => (
-                        <div key={name} className="bg-white/40 rounded-xl p-3">
-                          <p className="text-sm font-medium text-slate-700 mb-1">{name}</p>
-                          {plate.portionNote && <p className="text-xs text-slate-500">Portion: {plate.portionNote}</p>}
-                          {plate.modifications?.length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-1">
-                              {plate.modifications.map((mod, mi) => (
-                                <span key={mi} className="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">{mod}</span>
-                              ))}
-                            </div>
-                          )}
-                          {plate.additives?.length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-1">
-                              {plate.additives.map((add, ai) => (
-                                <span key={ai} className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">+ {add}</span>
-                              ))}
-                            </div>
-                          )}
-                          {plate.pullBefore && <p className="text-[10px] text-purple-600 mt-1">{plate.pullBefore}</p>}
-                          {plate.clinicalWarning && (
-                            <p className="text-[10px] text-red-600 mt-1 flex items-center gap-1">
-                              <AlertTriangle className="w-3 h-3" />{plate.clinicalWarning}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                      {meal.estimatedCost > 0 && (
-                        <p className="text-xs text-slate-400 mt-2 flex items-center gap-1">
-                          <Wallet className="w-3 h-3" /> Est. cost: ₹{meal.estimatedCost}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-
-              {day?.fastingMembers?.length > 0 && (
-                <div className={`${card} p-4 mb-3 border-amber-200`}>
-                  <div className="flex items-center gap-2 mb-2">
-                    <Info className="w-4 h-4 text-amber-600" />
-                    <p className="text-sm font-medium text-amber-700">Fasting Today</p>
-                  </div>
-                  <p className="text-xs text-slate-600">{day.fastingMembers.join(', ')}</p>
-                  {day.fastingMealSuggestion && <p className="text-xs text-slate-500 mt-1">{day.fastingMealSuggestion}</p>}
-                </div>
-              )}
-
-              {result.mealPlan?.conflictsResolved?.length > 0 && (
-                <div className={`${card} p-4 mb-3`}>
-                  <p className="text-sm font-medium text-slate-700 mb-2 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Conflicts Resolved
-                  </p>
-                  <ul className="space-y-1">
-                    {result.mealPlan.conflictsResolved.map((c, i) => (
-                      <li key={i} className="text-xs text-slate-600">{c}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </>
-          )}
-
-          {activeTab === 'staples' && (
-            <div className={`${card} p-5`}>
-              <h3 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
-                <ShoppingCart className="w-5 h-5 text-[#00C58A]" /> Monthly Staples
-              </h3>
-              <div className="space-y-2">
-                {(result.staplesItems || []).map((item, i) => (
-                  <div key={i} className="flex items-center justify-between bg-white/40 rounded-xl p-3">
-                    <div>
-                      <p className="text-sm font-medium text-slate-700">{item.name}</p>
-                      <p className="text-xs text-slate-400">{item.quantity} — {item.category}</p>
-                    </div>
-                    <span className="text-sm font-semibold text-slate-700">₹{item.estimatedCost}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'buffer' && (
-            <div className={`${card} p-5`}>
-              <h3 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
-                <Apple className="w-5 h-5 text-[#00C58A]" /> Dry Fruits & Seasonal Fruits
-              </h3>
-              <div className="space-y-2">
-                {(result.bufferItems || []).map((item, i) => (
-                  <div key={i} className="flex items-center justify-between bg-white/40 rounded-xl p-3">
-                    <div>
-                      <p className="text-sm font-medium text-slate-700">{item.name}</p>
-                      <p className="text-xs text-slate-400">{item.quantity || ''} {item.benefit || ''}</p>
-                    </div>
-                    <span className="text-sm font-semibold text-slate-700">₹{item.estimatedCost}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'calories' && (
-            <div className={`${card} p-5`}>
-              <h3 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-[#00C58A]" /> ICMR Daily Targets
-              </h3>
-              <div className="space-y-3">
-                {Object.entries(calorieTargets).map(([name, t]) => (
-                  <div key={name} className="bg-white/40 rounded-xl p-4">
-                    <p className="text-sm font-semibold text-slate-700 mb-1">{name}</p>
-                    <div className="flex gap-4">
-                      <div>
-                        <p className="text-xs text-slate-400">Calories</p>
-                        <p className="text-lg font-bold text-slate-800">{t.kcal} <span className="text-xs font-normal text-slate-400">kcal</span></p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-400">Protein</p>
-                        <p className="text-lg font-bold text-slate-800">{t.proteinG}<span className="text-xs font-normal text-slate-400">g</span></p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-400">Source</p>
-                        <p className="text-xs text-slate-600 mt-1">{t.source === 'profile_calculated' ? 'Profile' : 'ICMR RDA'}</p>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50">
-      <div className="max-w-2xl mx-auto px-4 py-6">
-        <div className="flex items-center gap-3 mb-6">
-          <button onClick={() => navigate('/dashboard')}
-            className="w-10 h-10 rounded-2xl bg-white/60 backdrop-blur-xl border border-white/70 flex items-center justify-center hover:bg-white/80 transition-colors">
-            <ArrowLeft className="w-5 h-5 text-slate-700" />
-          </button>
-          <div>
-            <h1 className="text-xl font-bold text-slate-800">Weekly Meal Plan</h1>
-            <p className="text-xs text-slate-500">Tell us about this week</p>
-          </div>
-        </div>
-
-        {error && (
-          <div className="mb-4 p-4 rounded-2xl bg-red-50 border border-red-200 flex items-start gap-3">
-            <XCircle className="w-5 h-5 text-red-500 mt-0.5 flex-shrink-0" />
-            <div>
-              <p className="text-sm font-medium text-red-700">Generation Error</p>
-              <p className="text-xs text-red-600 mt-0.5">{error}</p>
-            </div>
-          </div>
-        )}
-
-        <div className={`${card} p-5 mb-4`}>
-          <h3 className="text-sm font-semibold text-slate-700 mb-3 flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-[#00C58A]" /> Weekly Preferences
-          </h3>
-          <div className="space-y-3">
-            <div>
-              <label className="text-xs text-slate-500 mb-1 block">Weekday Cooking Time</label>
-              <select value={weeklyContext.weekday_cooking_time}
-                onChange={e => setWeeklyContext(p => ({ ...p, weekday_cooking_time: e.target.value }))}
-                className="w-full px-3 py-2.5 rounded-xl bg-white/60 border border-white/70 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C58A]/30">
-                <option value="under_30">Under 30 min</option>
-                <option value="30_to_60">30-60 min</option>
-                <option value="no_limit">No limit</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 mb-1 block">Weekend Cooking</label>
-              <select value={weeklyContext.weekend_cooking_time}
-                onChange={e => setWeeklyContext(p => ({ ...p, weekend_cooking_time: e.target.value }))}
-                className="w-full px-3 py-2.5 rounded-xl bg-white/60 border border-white/70 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C58A]/30">
-                <option value="no_preference">No preference</option>
-                <option value="elaborate">Elaborate cooking</option>
-                <option value="simple">Keep it simple</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 mb-1 block">Eating Out This Week</label>
-              <select value={weeklyContext.eating_out}
-                onChange={e => setWeeklyContext(p => ({ ...p, eating_out: e.target.value }))}
-                className="w-full px-3 py-2.5 rounded-xl bg-white/60 border border-white/70 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C58A]/30">
-                <option value="none">None</option>
-                <option value="1_to_2_times">1-2 times</option>
-                <option value="frequently">Frequently</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 mb-1 block">Special Request (optional)</label>
-              <input type="text" value={weeklyContext.special_request}
-                onChange={e => setWeeklyContext(p => ({ ...p, special_request: e.target.value }))}
-                placeholder="e.g. More South Indian food this week"
-                className="w-full px-3 py-2.5 rounded-xl bg-white/60 border border-white/70 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C58A]/30" />
-            </div>
-          </div>
-        </div>
-
-        <div className={`${card} p-5 mb-4`}>
-          <h3 className="text-sm font-semibold text-slate-700 mb-3 flex items-center gap-2">
-            <Wallet className="w-4 h-4 text-[#00C58A]" /> Budget
-          </h3>
-          <div>
-            <label className="text-xs text-slate-500 mb-1 block">Monthly Food Budget (₹)</label>
-            <input type="number" value={budget.total_monthly_budget}
-              onChange={e => setBudget({ total_monthly_budget: e.target.value })}
-              placeholder="12000"
-              className="w-full px-3 py-2.5 rounded-xl bg-white/60 border border-white/70 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C58A]/30" />
-          </div>
-        </div>
-
-        <div className={`${card} p-5 mb-4`}>
-          <h3 className="text-sm font-semibold text-slate-700 mb-3 flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#00C58A]" /> This Week's Context per Member
-          </h3>
-          <div className="space-y-4">
-            {memberContexts.map((ctx, idx) => (
-              <div key={idx} className="bg-white/40 rounded-xl p-4">
-                <p className="text-sm font-semibold text-slate-700 mb-2">{ctx.member_name}</p>
-                <div className="space-y-2">
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-0.5">How are they feeling?</label>
-                    <select value={ctx.feeling_this_week}
-                      onChange={e => updateMemberCtx(idx, 'feeling_this_week', e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg bg-white/60 border border-white/70 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C58A]/30">
-                      <option value="normal">Normal</option>
-                      <option value="tired">Tired / Low energy</option>
-                      <option value="sick">Under the weather</option>
-                      <option value="great">Feeling great</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-0.5">Active Medications (optional)</label>
-                    <input type="text" value={ctx.active_medications}
-                      onChange={e => updateMemberCtx(idx, 'active_medications', e.target.value)}
-                      placeholder="e.g. Metformin morning, Thyronorm morning"
-                      className="w-full px-3 py-2 rounded-lg bg-white/60 border border-white/70 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#00C58A]/30" />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Fasting Days This Week</label>
-                    <div className="flex flex-wrap gap-1">
-                      {WEEKDAYS.map(day => (
-                        <button key={day} onClick={() => toggleFastDay(idx, day)}
-                          className={`text-[10px] px-2 py-1 rounded-lg transition-colors ${
-                            ctx.fasting_days_this_week?.includes(day)
-                              ? 'bg-[#00C58A] text-white'
-                              : 'bg-white/60 text-slate-500 hover:bg-white/80'
-                          }`}>
-                          {day.slice(0, 3)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex gap-4">
-                    <label className="flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer">
-                      <input type="checkbox" checked={ctx.ekadashi_this_week}
-                        onChange={e => updateMemberCtx(idx, 'ekadashi_this_week', e.target.checked)}
-                        className="rounded border-slate-300 text-[#00C58A] focus:ring-[#00C58A]/30" />
-                      Ekadashi
-                    </label>
-                    <label className="flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer">
-                      <input type="checkbox" checked={ctx.festival_fast_this_week}
-                        onChange={e => updateMemberCtx(idx, 'festival_fast_this_week', e.target.checked)}
-                        className="rounded border-slate-300 text-[#00C58A] focus:ring-[#00C58A]/30" />
-                      Festival Fast
-                    </label>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <button onClick={startGeneration}
-          className="w-full py-4 rounded-2xl bg-gradient-to-r from-[#00C58A] to-[#00956A] text-white font-semibold text-base shadow-lg hover:shadow-xl transition-all active:scale-[0.98] flex items-center justify-center gap-2">
-          <Sparkles className="w-5 h-5" />
-          Generate ICMR Meal Plan
+  if (state === 'no_profile') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-sm w-full text-center`}>
+        <Users className="mx-auto mb-4 text-[#00C58A]" size={40} strokeWidth={1.5}/>
+        <h2 className="text-xl font-black text-slate-800 mb-2">Profile Required</h2>
+        <p className="text-slate-500 text-sm mb-6">Complete your family profile first to unlock meal plans.</p>
+        <button onClick={() => navigate('/family-setup')} className={btnGreen + ' w-full'}>
+          Set Up My Family →
         </button>
       </div>
     </div>
   )
+
+  if (state === 'setup_budget') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <div className="flex items-center gap-3 mb-5">
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] flex items-center justify-center">
+            <Wallet size={20} className="text-white"/>
+          </div>
+          <div>
+            <h2 className="text-xl font-black text-slate-800">Monthly Grocery Budget</h2>
+            <p className="text-xs text-slate-400">Set once per month · locked after confirmation</p>
+          </div>
+        </div>
+        <p className="text-slate-500 text-sm mb-5 leading-relaxed">
+          Enter your total monthly grocery budget. We auto-split it:
+          <span className="font-semibold text-slate-700"> 40% staples · 50% weekly perishables · 10% dry fruits &amp; buffer.</span>
+        </p>
+        <div className="relative mb-4">
+          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-lg">₹</span>
+          <input type="number" placeholder="e.g. 10000" value={budgetInput}
+            onChange={e => setBudgetInput(e.target.value)}
+            className="w-full pl-9 pr-4 py-3.5 rounded-2xl border border-white/50 bg-white/60 text-slate-800 font-bold text-xl focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"/>
+        </div>
+        {budgetInput && parseFloat(budgetInput) > 0 && (
+          <div className="bg-white/40 rounded-2xl p-4 mb-5 grid grid-cols-3 gap-3 text-center">
+            {[['Staples',0.40],['Perishables',0.50],['Buffer',0.10]].map(([l,p]) => (
+              <div key={l}>
+                <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide">{l}</p>
+                <p className="text-sm font-black text-slate-800">{fmt(parseFloat(budgetInput)*p)}</p>
+                <p className="text-[10px] text-slate-400">{p*100}%</p>
+              </div>
+            ))}
+          </div>
+        )}
+        {error && <p className="text-red-500 text-sm mb-3 font-medium">{error}</p>}
+        <button onClick={saveBudget} className={btnGreen + ' w-full text-base py-4'}>
+          Confirm Budget &amp; Continue →
+        </button>
+      </div>
+    </div>
+  )
+
+  if (state === 'context_review') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <Calendar className="mb-4 text-[#00C58A]" size={32} strokeWidth={1.5}/>
+        <h2 className="text-xl font-black text-slate-800 mb-1">This Week's Plan</h2>
+        <p className="text-slate-400 text-sm mb-6">Week of {getCurrentWeekStart()}</p>
+        {weeklyCtx && (
+          <div className="bg-white/40 rounded-2xl p-4 mb-6 space-y-2 text-sm text-slate-600">
+            <p><span className="font-semibold">Eating out:</span> {weeklyCtx.eating_out || 'none'}</p>
+            <p><span className="font-semibold">Weekday cook time:</span> {weeklyCtx.weekday_cooking_time}</p>
+            {weeklyCtx.special_request && (
+              <p><span className="font-semibold">Special request:</span> {weeklyCtx.special_request}</p>
+            )}
+          </div>
+        )}
+        {saveError && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 mb-4 text-amber-700 text-xs font-medium">
+            {saveError}
+          </div>
+        )}
+        {error && <p className="text-red-500 text-sm mb-3">{error}</p>}
+        <div className="flex flex-col gap-3">
+          <button
+            onClick={() => weeklyCtx ? startGeneration(weeklyCtx) : (initForm(family, members), setState('context_form'))}
+            className={btnGreen + ' w-full text-base py-4'}>
+            <ChefHat size={20}/>
+            {weeklyCtx ? 'Generate Plan (No Changes)' : 'Set Up This Week'}
+          </button>
+          <button onClick={() => { initForm(family, members); setState('context_form') }}
+            className={btnGhost + ' w-full'}>
+            <Pencil size={16}/> Modify This Week's Details
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
+  if (state === 'context_form' && form) return (
+    <div className="min-h-screen"><Bg/>
+      <div className="max-w-2xl mx-auto px-4 py-8 space-y-4">
+        <div className={`${glass} p-5`}>
+          <h2 className="text-xl font-black text-slate-800">This Week's Details</h2>
+          <p className="text-slate-400 text-sm">Week of {getCurrentWeekStart()}</p>
+        </div>
+
+        <div className={`${glass} p-6`}>
+          <h3 className="font-black text-slate-800 mb-4 text-sm uppercase tracking-wide">Family This Week</h3>
+          <div className="space-y-5">
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Eating Out</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['none','None'],['1_to_2_times','1–2 times'],['frequently','Frequently']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,eatingOut:v}))}
+                    className={`${chipBase} ${form.eatingOut===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Weekday Cooking Time</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['under_20_mins','Under 20 min'],['20_40_mins','20–40 min'],['no_limit','No Limit']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,weekdayCookingTime:v}))}
+                    className={`${chipBase} ${form.weekdayCookingTime===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Weekend Cooking</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['quick','Quick'],['elaborate','Elaborate'],['no_preference','No Preference']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,weekendCookingTime:v}))}
+                    className={`${chipBase} ${form.weekendCookingTime===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Special Request (optional)</label>
+              <textarea value={form.specialRequest}
+                onChange={e => setForm(f=>({...f,specialRequest:e.target.value}))}
+                placeholder='e.g. "More protein for Papa", "No rice this week", "Use up the spinach in fridge"'
+                rows={2} className={inputCls + ' resize-none'}/>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">
+                Weekly Budget Override (optional — default: {fmt((budget?.daily_perishable_limit||0)*7)})
+              </label>
+              <div className="relative">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400">₹</span>
+                <input type="number" value={form.weeklyBudgetOverride}
+                  onChange={e => setForm(f=>({...f,weeklyBudgetOverride:e.target.value}))}
+                  placeholder="Leave blank to use calculated amount"
+                  className={inputCls + ' pl-8'}/>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {members.map((member, idx) => {
+          const mCtx   = form.memberContexts[idx] || {}
+          const isOpen = expandedMember === idx
+          const showWeight = mCtx.current_goal_override === 'weight_loss' || mCtx.current_goal_override === 'weight_gain'
+          const isOccNV    = member.dietary_type === 'occasional_non_veg'
+
+          return (
+            <div key={member.id} className={`${glass} overflow-hidden`}>
+              <button className="w-full p-5 flex items-center justify-between"
+                onClick={() => setExpandedMember(isOpen ? null : idx)}>
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#00C58A]/15 flex items-center justify-center text-lg">
+                    {member.gender==='female'?'👩':member.gender==='male'?'👨':'🧑'}
+                  </div>
+                  <div className="text-left">
+                    <p className="font-black text-slate-800 text-sm">{member.name}</p>
+                    <p className="text-xs text-slate-400">{member.age}y · {(member.dietary_type||'mixed').replace(/_/g,' ')}</p>
+                  </div>
+                </div>
+                {isOpen ? <ChevronUp size={18} className="text-slate-400"/> : <ChevronDown size={18} className="text-slate-400"/>}
+              </button>
+
+              {isOpen && (
+                <div className="px-5 pb-5 space-y-4 border-t border-white/30 pt-4">
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Goal This Week</label>
+                    <div className="flex gap-2 flex-wrap">
+                      {GOAL_OPTIONS.map(({v,l}) => (
+                        <button key={v} onClick={() => updateMemberCtx(idx,'current_goal_override',v)}
+                          className={`${chipBase} text-xs ${mCtx.current_goal_override===v?chipOn:chipOff}`}>{l}</button>
+                      ))}
+                    </div>
+                  </div>
+                  {showWeight && (
+                    <div>
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Current Weight (kg) — any update?</label>
+                      <input type="number" value={mCtx.current_weight_kg||''}
+                        onChange={e => updateMemberCtx(idx,'current_weight_kg',e.target.value)}
+                        placeholder={`Last recorded: ${member.weight_kg||'?'} kg`} className={inputCls}/>
+                    </div>
+                  )}
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">How feeling this week? (optional)</label>
+                    <input type="text" value={mCtx.feeling_this_week||''}
+                      onChange={e => updateMemberCtx(idx,'feeling_this_week',e.target.value)}
+                      placeholder="e.g. low energy, bloated, recovering from cold" className={inputCls}/>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-1">Active Medications &amp; Timing</label>
+                    <p className="text-[10px] text-slate-400 mb-2">e.g. "Metformin with breakfast, Iron pill at night"</p>
+                    <input type="text" value={mCtx.active_medications||''}
+                      onChange={e => updateMemberCtx(idx,'active_medications',e.target.value)}
+                      placeholder="Type medication name and when taken" className={inputCls}/>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Fasting Days This Week</label>
+                    <div className="flex gap-2 flex-wrap">
+                      {WEEK_DAYS.map((day,di) => {
+                        const on = (mCtx.fasting_days_this_week||[]).includes(day)
+                        return (
+                          <button key={day} onClick={() => {
+                            const curr = mCtx.fasting_days_this_week||[]
+                            updateMemberCtx(idx,'fasting_days_this_week', on?curr.filter(d=>d!==day):[...curr,day])
+                          }} className={`${chipBase} text-xs ${on?'bg-amber-500 text-white border-amber-500':chipOff}`}>
+                            {DAY_SHORT[di]}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Ekadashi this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'ekadashi_this_week',!mCtx.ekadashi_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.ekadashi_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.ekadashi_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Festival fast this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'festival_fast_this_week',!mCtx.festival_fast_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.festival_fast_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.festival_fast_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                  {isOccNV && (
+                    <div>
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Non-Veg Days This Week</label>
+                      <div className="flex gap-2 flex-wrap">
+                        {WEEK_DAYS.map((day,di) => {
+                          const on = (mCtx.non_veg_days_this_week||[]).includes(day)
+                          return (
+                            <button key={day} onClick={() => {
+                              const curr = mCtx.non_veg_days_this_week||[]
+                              updateMemberCtx(idx,'non_veg_days_this_week', on?curr.filter(d=>d!==day):[...curr,day])
+                            }} className={`${chipBase} text-xs ${on?'bg-orange-500 text-white border-orange-500':chipOff}`}>
+                              {DAY_SHORT[di]}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Tiffin/Lunchbox this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'tiffin_this_week',!mCtx.tiffin_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.tiffin_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.tiffin_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        })}
+
+        {error && <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-red-700 text-sm font-medium">{error}</div>}
+        <button onClick={saveContextAndGenerate} className={btnGreen + ' w-full text-base py-4'}>
+          <ChefHat size={20}/> Save &amp; Generate My 7-Day Plan
+        </button>
+      </div>
+    </div>
+  )
+
+  if (state === 'generating') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] flex items-center justify-center">
+            <ChefHat size={24} className="text-white"/>
+          </div>
+          <div>
+            <h2 className="text-xl font-black text-slate-800">Generating Your Plan</h2>
+            <p className="text-xs text-slate-400">Clinical AI · saves automatically · 30–90 seconds</p>
+          </div>
+        </div>
+        <div className="h-2 bg-slate-100 rounded-full mb-4 overflow-hidden">
+          <div className="h-full bg-gradient-to-r from-[#00C58A] to-cyan-400 rounded-full transition-all duration-1000"
+            style={{ width: `${genStatus.progress}%` }}/>
+        </div>
+        <p className="text-sm text-slate-600 font-semibold mb-6 min-h-[20px]">{genStatus.message}</p>
+        <div className="space-y-2.5">
+          {[
+            [15,'Conflict detection engine'],
+            [25,'Medication absorption windows'],
+            [35,'ICMR calorie targets per member'],
+            [38,'Harmony Score calculation'],
+            [45,'Monthly staples list (Gemini Call 1)'],
+            [60,'21 personalised meals — One Base, Many Plates (Gemini Call 2)'],
+            [82,'Nutritional buffer — dry fruits &amp; seasonal produce (Gemini Call 3)'],
+            [97,'Saving to your account (service role)'],
+          ].map(([threshold, label]) => {
+            const done = genStatus.progress >= threshold
+            return (
+              <div key={label} className={`flex items-center gap-3 text-sm transition-all ${done?'text-slate-700':'text-slate-300'}`}>
+                {done
+                  ? <CheckCircle2 size={16} className="text-[#00C58A] shrink-0"/>
+                  : <div className="w-4 h-4 rounded-full border-2 border-slate-200 shrink-0"/>}
+                <span dangerouslySetInnerHTML={{__html: label}}/>
+              </div>
+            )
+          })}
+        </div>
+        {error && (
+          <div className="mt-5 bg-red-50 rounded-2xl p-4 text-red-700 text-sm font-medium">
+            {error}
+            <button onClick={() => setState('context_review')} className="block mt-2 text-red-600 underline text-xs">Go back</button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  if (state === 'view_plan' && mealPlan) {
+    const days      = mealPlan.days || []
+    const harmony   = mealPlan.harmony_score_breakdown || {}
+    const conflicts = mealPlan.conflicts_resolved || []
+    const dayData   = days[activeDay]
+    const mealTypes = ['breakfast','lunch','dinner']
+
+    return (
+      <div className="min-h-screen pb-24"><Bg/>
+        <div className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
+
+          <div className={`${glass} p-5 flex items-center justify-between`}>
+            <div>
+              <h1 className="text-xl font-black text-slate-800">This Week's Plan</h1>
+              <p className="text-xs text-slate-400">Week of {mealPlan.week_start}</p>
+            </div>
+            <button onClick={() => { setState('context_review') }}
+              className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-[#00C58A] transition font-bold">
+              <RefreshCw size={13}/> Regenerate
+            </button>
+          </div>
+
+          {saveError && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex gap-3">
+              <AlertTriangle size={18} className="text-amber-500 shrink-0 mt-0.5"/>
+              <p className="text-amber-700 text-xs font-medium leading-relaxed">{saveError}</p>
+            </div>
+          )}
+
+          <div className={`${glassDark} p-5`}>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Shield size={18} className="text-[#00C58A]"/>
+                <span className="text-white font-black text-sm">Family Harmony Score</span>
+              </div>
+              <span className={`text-xs px-3 py-1 rounded-full font-bold ${
+                harmony.tier==='Excellent'?'bg-green-500/20 text-green-400':
+                harmony.tier==='Good'?'bg-blue-500/20 text-blue-400':'bg-amber-500/20 text-amber-400'
+              }`}>{harmony.tier||'N/A'}</span>
+            </div>
+            <div className="flex items-center gap-5">
+              <div className="relative w-16 h-16 shrink-0">
+                <svg viewBox="0 0 36 36" className="w-16 h-16 -rotate-90">
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="3"/>
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="#00C58A" strokeWidth="3"
+                    strokeDasharray={`${(harmony.score||80)*0.88} 88`} strokeLinecap="round"/>
+                </svg>
+                <span className="absolute inset-0 flex items-center justify-center text-white font-black text-sm">
+                  {harmony.score||80}
+                </span>
+              </div>
+              <div className="flex-1 space-y-1.5">
+                {(harmony.deductions||[]).slice(0,2).map((d,i)=>(
+                  <p key={i} className="text-xs text-red-400">−{d.points} {d.reason}</p>
+                ))}
+                {(harmony.additions||[]).slice(0,2).map((a,i)=>(
+                  <p key={i} className="text-xs text-green-400">+{a.points} {a.reason}</p>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {(Array.isArray(conflicts) ? conflicts : conflicts.resolved||[]).length > 0 && (
+            <div className={`${glass} p-4`}>
+              <p className="text-xs font-black text-[#00C58A] uppercase tracking-wide mb-3">Conflicts Resolved Automatically</p>
+              {(Array.isArray(conflicts) ? conflicts : conflicts.resolved||[]).map((c,i)=>(
+                <div key={i} className="flex items-start gap-2 text-sm text-slate-600 mb-1.5">
+                  <CheckCircle2 size={14} className="text-[#00C58A] mt-0.5 shrink-0"/>{c}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {(days.length ? days : WEEK_DAYS.map(d=>({dayName:d}))).map((day,i)=>(
+              <button key={i} onClick={() => setActiveDay(i)}
+                className={`shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                  activeDay===i?'bg-[#00C58A] text-white shadow-lg':'bg-white/60 text-slate-600 border border-white/50'
+                }`}>
+                {(day.dayName||WEEK_DAYS[i]).slice(0,3)}
+              </button>
+            ))}
+          </div>
+
+          {dayData ? mealTypes.map(mealType => {
+            const meal = dayData.meals?.[mealType]
+            if (!meal?.recipeName) return null
+            return (
+              <div key={mealType} className={`${glass} p-5`}>
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <span className="text-[10px] font-black text-[#00C58A] uppercase tracking-widest">{mealType}</span>
+                    <h3 className="text-base font-black text-slate-800 leading-tight">{meal.recipeName}</h3>
+                  </div>
+                  <div className="flex gap-3 text-xs text-slate-400 shrink-0">
+                    {meal.prepTimeMin && <span className="flex items-center gap-1"><Clock size={11}/>{meal.prepTimeMin}m</span>}
+                    {meal.estimatedCost > 0 && <span>₹{meal.estimatedCost}</span>}
+                  </div>
+                </div>
+                {meal.memberPlates && Object.entries(meal.memberPlates).map(([name, plate])=>(
+                  <div key={name} className="mt-3 pl-4 border-l-2 border-[#00C58A]/30">
+                    <p className="text-xs font-black text-slate-700">
+                      {name} <span className="font-normal text-slate-400">{plate.portionNote}</span>
+                    </p>
+                    {(plate.modifications||[]).length>0 && (
+                      <p className="text-xs text-amber-600 mt-0.5">⚠ {plate.modifications.join(' · ')}</p>
+                    )}
+                    {(plate.additives||[]).length>0 && (
+                      <p className="text-xs text-green-600 mt-0.5">+ {plate.additives.join(' · ')}</p>
+                    )}
+                    {plate.clinicalWarning && (
+                      <p className="text-xs text-red-500 mt-0.5 font-semibold">🩺 {plate.clinicalWarning}</p>
+                    )}
+                    {plate.pullBefore && (
+                      <p className="text-xs text-blue-500 mt-0.5">🖐 {plate.pullBefore}</p>
+                    )}
+                  </div>
+                ))}
+                {(dayData.fastingMembers||[]).length > 0 && (
+                  <p className="mt-3 text-xs text-amber-600 bg-amber-50 rounded-xl px-3 py-2">
+                    🌙 {dayData.fastingMembers.join(', ')} fasting — {dayData.fastingMealSuggestion}
+                  </p>
+                )}
+              </div>
+            )
+          }) : (
+            <div className={`${glass} p-8 text-center text-slate-400`}>
+              <p className="font-semibold">No meals for this day.</p>
+            </div>
+          )}
+
+          {groceryLists.length > 0 && (
+            <div className={`${glass} p-5`}>
+              <div className="flex items-center gap-2 mb-3">
+                <ShoppingCart size={16} className="text-[#00C58A]"/>
+                <span className="font-black text-slate-800 text-sm">Grocery Lists Generated</span>
+              </div>
+              <div className="flex gap-2 flex-wrap mb-4">
+                {groceryLists.map(list=>(
+                  <div key={list.id} className="bg-white/50 rounded-xl px-3 py-2 text-xs border border-white/60">
+                    <span className="font-black capitalize text-slate-700">{list.list_type}</span>
+                    <span className="text-slate-400 ml-2">{fmt(list.total_cost)}</span>
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => navigate('/grocery')}
+                className={btnGreen + ' w-full'}>
+                View Full Grocery List <ArrowRight size={15}/>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return null
 }
