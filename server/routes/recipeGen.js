@@ -143,23 +143,47 @@ function injectMemberWarnings(steps, memberPlates) {
   });
 }
 
+function extractSearchTerms(recipeName) {
+  const name = recipeName.trim();
+  const terms = [name];
+  const separators = /\s*(?:with|and|&|\+|,|\|)\s*/i;
+  if (separators.test(name)) {
+    const parts = name.split(separators).map(p => p.trim()).filter(p => p.length > 2);
+    for (const part of parts) {
+      if (!terms.includes(part)) terms.push(part);
+    }
+  }
+  return terms;
+}
+
+async function queryRecipeByName(supaUrl, supaKey, searchTerm) {
+  const url = `${supaUrl}/rest/v1/recipes?select=recipe_name,cuisine,course,diet,total_time_mins,servings,ingredients,instructions&recipe_name=ilike.*${encodeURIComponent(searchTerm)}*&limit=1`;
+  const res = await fetch(url, {
+    headers: {
+      'apikey': supaKey,
+      'Authorization': `Bearer ${supaKey}`,
+      'Accept': 'application/json',
+    },
+  });
+  if (!res.ok) return null;
+  const rows = await res.json();
+  return (Array.isArray(rows) && rows.length > 0) ? rows[0] : null;
+}
+
 async function fetchFromDB(recipeName) {
   const SUPA_URL = process.env.VITE_SUPABASE_URL;
   const SUPA_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   if (!SUPA_URL || !SUPA_KEY) return null;
 
   try {
-    const url = `${SUPA_URL}/rest/v1/recipes?select=recipe_name,cuisine,course,diet,total_time_mins,servings,ingredients,instructions&recipe_name=ilike.*${encodeURIComponent(recipeName.trim())}*&limit=1`;
-    const res = await fetch(url, {
-      headers: {
-        'apikey': SUPA_KEY,
-        'Authorization': `Bearer ${SUPA_KEY}`,
-        'Accept': 'application/json',
-      },
-    });
-    if (!res.ok) return null;
-    const rows = await res.json();
-    return (Array.isArray(rows) && rows.length > 0) ? rows[0] : null;
+    const searchTerms = extractSearchTerms(recipeName);
+    for (const term of searchTerms) {
+      const result = await queryRecipeByName(SUPA_URL, SUPA_KEY, term);
+      if (result && result.ingredients && result.instructions) {
+        return result;
+      }
+    }
+    return null;
   } catch (_) {
     return null;
   }
