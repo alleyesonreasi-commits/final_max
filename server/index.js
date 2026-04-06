@@ -36,7 +36,7 @@ app.post('/api/voice/stt', upload.single('audio'), async (req, res) => {
       contentType: req.file.mimetype || 'audio/webm',
       knownLength: req.file.buffer.length,
     })
-    formData.append('model', 'saaras:v2')
+    formData.append('model', 'saarika:v2')
     const clientLang = req.body?.language || (req.file && req.body?.language)
     formData.append('language_code', clientLang || 'unknown')
 

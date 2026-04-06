@@ -63,7 +63,7 @@ async function fetchRecipePool(members, weeklyContext) {
   const hasNonVeg = dietTypes.some(d => d.includes('non_veg') || d === 'non_vegetarian');
 
   let dietFilter;
-  if (hasJain)        dietFilter = 'Jain';
+  if (hasJain)        dietFilter = 'Vegetarian';
   else if (!hasNonVeg) dietFilter = 'Vegetarian';
   else                 dietFilter = null;
 
@@ -148,7 +148,11 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
 
   // ── PHASE 1: DETERMINISTIC ENGINE ────────────────────────────────────────────
   update(15, 'Running conflict detection engine...');
-  const { conflicts, hardConstraints, softConstraints } = detectConflicts(family, members);
+  const membersForEngine = members.map(m => {
+    const ctx = memberContexts.find(c => c.member_id === m.id) || {};
+    return { ...m, medications: ctx.active_medications || m.medications || '' };
+  });
+  const { conflicts, hardConstraints, softConstraints } = detectConflicts(family, membersForEngine);
 
   update(25, 'Calculating medication absorption windows...');
   const membersWithMeds = members.map(m => {
