@@ -16,13 +16,36 @@ const GEMINI_MODELS = [
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent',
 ];
 
+function repairTruncatedGroceryJSON(text) {
+  let s = text.trim();
+  if (!s.startsWith('{')) return null;
+  const itemsMatch = s.match(/"items"\s*:\s*\[/);
+  if (!itemsMatch) return null;
+  const arrStart = s.indexOf('[', itemsMatch.index);
+  let depth = 0, lastCompleteObj = -1;
+  for (let i = arrStart; i < s.length; i++) {
+    if (s[i] === '{') depth++;
+    if (s[i] === '}') { depth--; if (depth === 0) lastCompleteObj = i; }
+  }
+  if (lastCompleteObj <= arrStart) return null;
+  const repaired = s.slice(0, lastCompleteObj + 1) + '], "totalCost": 0 }';
+  try {
+    const parsed = JSON.parse(repaired);
+    if (parsed.items && parsed.items.length > 0) {
+      parsed.totalCost = parsed.items.reduce((s, i) => s + (Number(i.estimatedCost) || 0), 0);
+      return parsed;
+    }
+  } catch (_) {}
+  return null;
+}
+
 async function callGeminiOnce(url, prompt, apiKey) {
   const res = await fetch(`${url}?key=${apiKey}`, {
     method:  'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.3, maxOutputTokens: 3000 },
+      generationConfig: { temperature: 0.3, maxOutputTokens: 8192 },
     }),
   });
   const data = await res.json();
@@ -30,12 +53,20 @@ async function callGeminiOnce(url, prompt, apiKey) {
     const status = data?.error?.status || res.status;
     throw new Error(`No candidates (status: ${status}, msg: ${data?.error?.message || 'unknown'})`);
   }
-  let text = data.candidates[0].content.parts[0].text || '';
+  let text = data.candidates[0]?.content?.parts?.[0]?.text || '';
+  if (!text) {
+    throw new Error('Gemini returned empty text in response');
+  }
   text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try { return JSON.parse(text); }
   catch (_) {
     const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
     if (last > 0) { try { return JSON.parse(text.slice(0, last + 1)); } catch (__) {} }
+    const repaired = repairTruncatedGroceryJSON(text);
+    if (repaired) {
+      console.log(`[Grocery] Repaired truncated JSON — recovered ${repaired.items.length} items`);
+      return repaired;
+    }
     throw new Error('Failed to parse Gemini JSON: ' + text.slice(0, 200));
   }
 }
