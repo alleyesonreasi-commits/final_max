@@ -17,12 +17,12 @@ function calculateHarmonyScore(members, conflicts, medicationDirectives, memberM
   const CKD_KEYS = ['kidney_issues', 'ckd', 'ckd_early', 'ckd_moderate', 'ckd_dialysis'];
   const hasKidney  = members.some(m => (m.health_conditions || []).some(c => CKD_KEYS.includes(c)));
   const hasMuscle  = members.some(m => m.primary_goal === 'build_muscle');
-  const hasDialysisOnly = members.every(m => {
+  const allKidneyAreDialysis = !members.some(m => {
     const conds = m.health_conditions || [];
     const kidneyConds = conds.filter(c => CKD_KEYS.includes(c));
-    return kidneyConds.length === 0 || kidneyConds.includes('ckd_dialysis');
+    return kidneyConds.length > 0 && kidneyConds.every(c => c !== 'ckd_dialysis');
   });
-  if (hasKidney && hasMuscle && !hasDialysisOnly) {
+  if (hasKidney && hasMuscle && !allKidneyAreDialysis) {
     score -= 5;
     deductions.push({ points: 5, reason: 'Kidney patient (non-dialysis) and muscle-builder have opposing protein needs' });
   }

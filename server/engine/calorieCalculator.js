@@ -22,8 +22,10 @@ function getMemberDailyTarget(member) {
   const pregStage = getPregnancyStage(member);
 
   const goal = member.primary_goal || '';
-  if (goal === 'weight_loss' && !pregStage)                kcal = Math.max(1000, kcal - 400);
-  if (goal === 'weight_gain' || goal === 'build_muscle')   kcal = kcal + 400;
+  if (!pregStage) {
+    if (goal === 'weight_loss')                              kcal = Math.max(1000, kcal - 400);
+    if (goal === 'weight_gain' || goal === 'build_muscle')   kcal = kcal + 400;
+  }
 
   return {
     memberId:      member.id,
