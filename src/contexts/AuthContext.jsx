@@ -45,6 +45,10 @@ export function AuthProvider({ children }) {
       email,
       password,
     })
+    if (data?.session) {
+      setSession(data.session)
+      setUser(data.session.user)
+    }
     return { data, error }
   }
 
