@@ -44,7 +44,8 @@ function computeConstraintPacket(family, members) {
       hardExclusions.push('meat', 'fish', 'chicken', 'mutton', 'pork', 'beef', 'seafood');
     }
     if (diet === 'jain_vegetarian') {
-      hardExclusions.push('onion', 'garlic', 'potato', 'carrot', 'radish', 'beetroot', 'turnip');
+      hardExclusions.push('onion', 'garlic', 'potato', 'carrot', 'beet', 'beetroot', 'turnip', 'radish',
+        'leek', 'spring onion', 'green onion', 'scallion', 'ginger');
     }
     if (diet === 'eggetarian') {
       hardExclusions.push('meat', 'fish', 'chicken', 'mutton', 'pork', 'beef', 'seafood');
@@ -81,6 +82,9 @@ function computeConstraintPacket(family, members) {
     } else if (age >= 60) {
       portionMultiplier = 0.85;
       portionNote = 'Senior portion — soft, easy to chew';
+    }
+    if (diet === 'jain_vegetarian') {
+      portionNote = 'Jain: No root vegetables (onion/garlic/potato/carrot/beet/radish/ginger). Pull portion before adding these.';
     }
 
     const warnings = [];
@@ -130,7 +134,8 @@ function computeConstraintPacket(family, members) {
   const allAllergies = members.flatMap(m => (m.allergies || []).filter(a => a && a !== 'none'));
   globalIngredientExclusions.push(...new Set(allAllergies));
   if (familyStrictDiet === 'jain_vegetarian') {
-    globalIngredientExclusions.push('onion', 'garlic', 'potato', 'carrot', 'radish', 'beetroot');
+    globalIngredientExclusions.push('onion', 'garlic', 'potato', 'carrot', 'beet', 'beetroot', 'turnip', 'radish',
+      'leek', 'spring onion', 'green onion', 'scallion', 'ginger');
   }
 
   return {

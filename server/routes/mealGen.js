@@ -143,15 +143,16 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     const ctx   = memberContexts.find(c => c.member_id === m.id) || {};
     const mods  = memberModifiers[m.name] || {};
     const cals  = memberCalorieTargets[m.name];
+    const conditions = (m.health_conditions || []).filter(c => c && c !== 'none');
+    const meds = ctx.active_medications || m.medications || 'none';
     return (
-      `• ${m.name} (${m.age}y ${m.gender}): ` +
-      `diet=${m.dietary_type || 'mixed'}, ` +
+      `• ${m.name}: ${m.age}yr ${m.gender} | DIET: ${m.dietary_type || 'mixed'} | ` +
+      `CONDITIONS: ${conditions.join(', ') || 'None'} | ` +
+      `MEDICATIONS: ${typeof meds === 'string' ? meds : (meds.join(', ') || 'None')} | ` +
+      `Target: ${cals.kcal} kcal, ${cals.proteinG}g protein | ` +
       `goal=${ctx.current_goal_override || m.primary_goal || 'maintain'}, ` +
-      `ICMR_daily_kcal=${cals.kcal}, ICMR_daily_protein=${cals.proteinG}g, ` +
-      `conditions=${(m.health_conditions || []).join('+') || 'none'}, ` +
       `spice=${m.spice_tolerance || 'medium'}, ` +
       `feeling="${ctx.feeling_this_week || 'normal'}", ` +
-      `meds="${ctx.active_medications || m.medications || 'none'}", ` +
       `pull-before="${mods.pullBefore || 'not required'}", ` +
       `add="${(mods.additives || []).join('; ') || 'none'}", ` +
       `withhold="${(mods.withheld || []).join(', ') || 'nothing'}"`
@@ -273,6 +274,23 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `Wheat chapati=62 (MEDIUM), Idli+sambar=69 (MEDIUM), Toor dal=43 (LOW), Moong dal=42 (LOW), ` +
     `Chana=38 (LOW), Vada+sambar=37 (LOW). For diabetic members: prefer LOW GI bases.\n\n` +
     `${icmrSupplementaryContext}\n` +
+    `===STRICT RULES (follow without exception)===\n` +
+    `9. DIETARY TYPE IS ABSOLUTE: If a member's dietary_type is 'strictly_vegetarian', ` +
+    `their plate MUST NEVER contain eggs, chicken, mutton, fish, or any meat. ` +
+    `If the base recipe has both a veg and non-veg option (e.g. "Paneer / Egg"), ` +
+    `strictly_vegetarian members ALWAYS get the vegetarian option only.\n` +
+    `10. DO NOT HALLUCINATE CONDITIONS: Each member's clinical notes apply ONLY to ` +
+    `that specific member. Never apply one member's condition label (e.g. "Diabetes") ` +
+    `to another member who does not have that condition. Check the member name ` +
+    `before writing any condition-based note.\n` +
+    `11. JAIN RULES APPLY ONLY TO ROOT VEGETABLES: Jain diet excludes onion, garlic, ` +
+    `potato, carrot, beet, turnip, radish, ginger ONLY. Tomato, capsicum, ` +
+    `cucumber, peas, corn, spinach, and all other vegetables are permitted for ` +
+    `Jain members. Do NOT exclude non-root vegetables for Jain members.\n` +
+    `12. LABEL ACCURACY: When writing a plate note for a Jain member, use the label ` +
+    `"Jain" — never "Sattvic". These are different dietary systems. ` +
+    `Sattvic applies only to members whose dietary_type or religious_rules ` +
+    `explicitly says sattvic.\n\n` +
     `===OUTPUT FORMAT — RETURN ONLY THIS VALID JSON, NO MARKDOWN===\n` +
     `{\n` +
     `  "days": [\n` +
