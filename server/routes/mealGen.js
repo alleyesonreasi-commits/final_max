@@ -10,7 +10,7 @@ const { calculateHarmonyScore }  = require('../engine/harmonyScore');
 const { getICMRCalorieTarget, ICMR_MACRO_TARGETS } = require('../engine/icmrConstants');
 
 const jobs = new Map();
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent';
 
 async function callGemini(prompt, apiKey, maxTokens = 8192) {
   const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
