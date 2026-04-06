@@ -1,0 +1,299 @@
+You are working on the NutriNext app.
+Auth ✅ + Profile ✅ + Dashboard ✅ + Meal engine files ✅ are already working.
+
+Your job is to do EXACTLY these 4 tasks in order. Nothing else.
+
+DO NOT touch: AuthContext.jsx, supabase.js, FamilySetup.jsx, Dashboard.jsx,
+LoginPage.jsx, RegisterPage.jsx, ProtectedRoute.jsx, MealPlanPage.jsx,
+or any existing engine files (medicationRules.js, conflict.js, obmp.js,
+budgetEngine.js, harmonyScore.js, icmrConstants.js).
+
+DO NOT install any new packages.
+DO NOT create any files other than the ones listed below.
+Report any build errors EXACTLY as they appear — do not guess fixes.
+
+══════════════════════════════════════════════════════════════
+TASK 1: Create server/engine/icmrFileReader.js
+══════════════════════════════════════════════════════════════
+
+Create a NEW file at exactly: server/engine/icmrFileReader.js
+
+Paste this content EXACTLY:
+
+--- BEGIN FILE ---
+'use strict';
+const fs   = require('fs');
+const path = require('path');
+
+const ICMR_DIR = path.join(__dirname, 'icmr');
+
+function readTS(filename) {
+  const fp = path.join(ICMR_DIR, filename);
+  try { return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8') : null; } catch (_) { return null; }
+}
+
+/**
+ * Cooking method rules — extracted from Part 3 Section 10 (DGI_2024 Guideline 13).
+ * These are kept in the TS file on disk; this function returns the prompt text.
+ */
+function getCookingRulesBlock() {
+  const src = readTS('icmr_nutrition_constants_part3.ts');
+  if (!src) {
+    console.warn('[ICMR] Part 3 file not found in server/engine/icmr/ — using embedded fallback');
+  }
+  // These rules are verbatim from Part 3 Section 10 of the ICMR files.
+  // The TS file on disk is the primary reference; this text is its prompt-ready extract.
+  return `===ICMR COOKING RULES (DGI_2024 Guideline 13 — Part 3 Section 10)===
+1. Closed-lid cooking preserves significantly more nutrients than open-lid — prefer dals/sabzis with lid on.
+2. Pressure cooking retains more nutrients than open boiling — use for legumes and dense vegetables.
+3. NEVER discard cooking water from dal or vegetables — it contains leached water-soluble vitamins. Add back to dish.
+4. Do NOT reheat cooked food more than once — Vitamin C loss is significant on repeated reheating.
+5. Soaking legumes 6–8 hours before cooking reduces phytates and improves iron and zinc bioavailability.
+6. Sprouting increases Vitamin C content substantially — prefer sprouted moong/chana where possible.
+7. Fermentation (idli/dosa batter, curd) improves iron bioavailability — a key ICMR recommendation.
+8. Avoid frying as the primary cooking method — significantly increases fat content.
+9. Steaming vegetables preserves more Vitamin C than boiling in open water.
+10. Adding a small amount of fat (ghee/oil) to cooked vegetables increases absorption of fat-soluble vitamins A, D, E, K.`;
+}
+
+/**
+ * Food interaction warnings for specific conditions.
+ * Based on Part 3 Section 12 + corrections.ts (tea-iron gap corrected to 1 hour).
+ */
+function getFoodInteractionWarnings(members) {
+  const src3    = readTS('icmr_nutrition_constants_part3.ts');
+  const srcCorr = readTS('icmr_nutrition_constants_corrections.ts');
+  if (!src3 || !srcCorr) {
+    console.warn('[ICMR] Part 3 or corrections file not found — using embedded rules');
+  }
+
+  const warnings = [];
+
+  for (const member of members) {
+    const conds = member.health_conditions || [];
+
+    if (conds.includes('anaemia')) {
+      // CORRECTED value from corrections.ts: minimumGapHours = 1 (was null in original Parts 1&3)
+      // Source: DGI_2024 Guideline 5 (children) + Guideline 6 both specify "at least one hour"
+      warnings.push(
+        `${member.name} [ANAEMIA — ICMR Correction Applied from corrections.ts]: ` +
+        `Tea and coffee MUST be avoided for at least 1 HOUR before AND after meals ` +
+        `(corrections.ts corrected minimumGapHours from null to 1, citing DGI_2024 Guideline 5 & 6). ` +
+        `NEVER schedule chai/tea in the same slot as iron-rich foods (rajma, palak, ragi, chana, dates). ` +
+        `ALWAYS pair iron-rich meals with Vitamin C (lemon, amla, tomato). ` +
+        `NEVER combine spinach (palak) with large amounts of dairy in same meal — calcium blocks iron absorption.`
+      );
+    }
+
+    if (conds.includes('hypothyroid')) {
+      // From Part 3 + obmp.js goitrogenFoods list
+      warnings.push(
+        `${member.name} [HYPOTHYROID — ICMR Part 3 Section 12]: ` +
+        `Soy/tofu BLOCKS thyroid hormone absorption — eliminate completely this week. ` +
+        `Goitrogenic vegetables (cabbage, cauliflower, broccoli, radish, mustard greens, kale) ` +
+        `MUST be cooked (never raw) and limited to maximum 2 servings total this week.`
+      );
+    }
+
+    if (conds.includes('kidney_issues') || conds.includes('ckd')) {
+      warnings.push(
+        `${member.name} [KIDNEY — ICMR Part 3 Section 12]: ` +
+        `Limit HIGH phosphorus foods (processed foods, carbonated drinks, dairy in excess). ` +
+        `Limit HIGH potassium foods (banana >1/day, large amounts of tomato, coconut water, potato). ` +
+        `Double-boil high-potassium vegetables (boil, drain water, reboil) to leach potassium.`
+      );
+    }
+
+    if (conds.includes('high_cholesterol')) {
+      warnings.push(
+        `${member.name} [HIGH CHOLESTEROL — ICMR Part 3]: ` +
+        `AVOID: full-fat dairy, coconut oil in excess, vanaspati, hydrogenated fats. ` +
+        `INCLUDE: oats (beta-glucan), flaxseed (ALA omega-3 per Part 4 Annexure 9), ` +
+        `psyllium husk, rajma, moong dal.`
+      );
+    }
+
+    if (conds.includes('diabetes_type_2') || conds.includes('diabetes')) {
+      warnings.push(
+        `${member.name} [DIABETES — ICMR Part 3 GI Table]: ` +
+        `High GI foods to avoid: white rice (GI=78), maida/white bread (GI=73), potato (GI=85), ` +
+        `glucose/sugar (GI=100), cornflakes (GI=81). ` +
+        `Prefer: whole wheat roti (GI=62), oats (GI=55), rajma (GI=29), ` +
+        `chana (GI=36), apple (GI=38), barley (GI=31). ` +
+        `Combine cereal + pulse in 3:1 ratio to lower meal GI (ICMR Guideline).`
+      );
+    }
+  }
+
+  return warnings;
+}
+
+/**
+ * Omega-3 sources for members who need it (PCOD, cholesterol, pregnancy).
+ * From Part 4 Annexure 9 (NIN_2011) — ALA content per 100g.
+ */
+function getOmega3Block(members) {
+  const src4 = readTS('icmr_nutrition_constants_part4.ts');
+  if (!src4) console.warn('[ICMR] Part 4 file not found — using embedded fallback');
+
+  const needsOmega3 = members.some(m => {
+    const c = m.health_conditions || [];
+    return c.includes('pcos') || c.includes('high_cholesterol') ||
+           m.primary_goal === 'build_muscle';
+  });
+
+  if (!needsOmega3) return null;
+
+  // From Part 4 / NIN_2011 Annexure 9
+  return `OMEGA-3 ALA SOURCES (ICMR Part 4 / NIN_2011 Annexure 9 — g ALA per 100g):
+Flaxseed (alsi): 22.8g — highest plant source, use 1 tsp/day
+Walnuts (akhrot): 9.1g — add to breakfast
+Mustard oil: 6.0g — preferred cooking oil for Omega-3
+Chia seeds: 17.8g — add to dahi/smoothie
+Soybean oil: 6.8g — good everyday oil choice
+For PCOS/cholesterol members: include flaxseed + walnut daily. Grind flaxseed fresh for best absorption.`;
+}
+
+/**
+ * Main function: build the ICMR supplementary context block for the Gemini prompt.
+ * Call this once per generation — it reads files and builds the context string.
+ */
+function buildICMRSupplementaryContext(members) {
+  const parts = [];
+
+  const cookingRules = getCookingRulesBlock();
+  if (cookingRules) parts.push(cookingRules);
+
+  const interactions = getFoodInteractionWarnings(members);
+  if (interactions.length > 0) {
+    parts.push('===ICMR FOOD INTERACTION WARNINGS (Part 3 Section 12 + corrections.ts)===');
+    interactions.forEach(w => parts.push(w));
+  }
+
+  const omega3 = getOmega3Block(members);
+  if (omega3) parts.push(omega3);
+
+  if (parts.length === 0) return '';
+  return '\n' + parts.join('\n\n') + '\n';
+}
+
+/**
+ * Log which ICMR files were found (for debugging).
+ */
+function logICMRFileStatus() {
+  const files = [
+    'icmr_nutrition_constants_part1.ts',
+    'icmr_nutrition_constants_part2.ts',
+    'icmr_nutrition_constants_part3.ts',
+    'icmr_nutrition_constants_part4.ts',
+    'icmr_nutrition_constants_corrections.ts',
+  ];
+  let found = 0;
+  for (const f of files) {
+    const exists = fs.existsSync(path.join(ICMR_DIR, f));
+    if (exists) found++;
+    console.log(`[ICMR] ${f}: ${exists ? '✓ found' : '✗ MISSING'}`);
+  }
+  return found;
+}
+
+module.exports = {
+  buildICMRSupplementaryContext,
+  getCookingRulesBlock,
+  getFoodInteractionWarnings,
+  getOmega3Block,
+  logICMRFileStatus,
+};
+--- END FILE ---
+
+
+══════════════════════════════════════════════════════════════
+TASK 2: Update server/routes/mealGen.js
+══════════════════════════════════════════════════════════════
+
+Open the existing file server/routes/mealGen.js.
+
+Find this line near the top (it's already there):
+const { getICMRCalorieTarget, ICMR_MACRO_TARGETS } = require('../engine/icmrConstants');
+
+ADD this line IMMEDIATELY AFTER it:
+const { buildICMRSupplementaryContext, logICMRFileStatus } = require('../engine/icmrFileReader');
+
+Then find the function runGeneration. Inside it, find the line:
+update(38, 'Calculating Harmony Score...');
+
+ADD these two lines IMMEDIATELY BEFORE that line:
+  update(36, 'Loading ICMR supplementary context from files...');
+  const icmrSupplementaryContext = buildICMRSupplementaryContext(members);
+
+Then find the variable mealPlanPrompt. It's a long template literal string that contains the Gemini prompt for meal plan generation. Inside that string, find the section that says:
+===OUTPUT FORMAT — RETURN ONLY THIS VALID JSON, NO MARKDOWN===
+
+ADD the following text IMMEDIATELY BEFORE that section (on a new line before it):
+
+${icmrSupplementaryContext}
+
+Finally, in the app.listen or module startup area (or at the very end of the file before module.exports), ADD:
+// Log ICMR file status on startup
+logICMRFileStatus();
+
+If there is no app.listen in mealGen.js (since it's a router), add this line at the END of the file, just before module.exports = router;:
+logICMRFileStatus();
+
+
+══════════════════════════════════════════════════════════════
+TASK 3: Update server/index.js — mount the mealGen router
+══════════════════════════════════════════════════════════════
+
+Open server/index.js.
+
+Check if this line already exists anywhere in the file:
+app.use('/api/meal-gen', ...)
+
+If it does NOT exist, find the line that mounts the voice router. It looks like:
+app.use('/api/voice', ...)
+
+ADD these two lines IMMEDIATELY AFTER the voice router line:
+const mealGenRouter = require('./routes/mealGen');
+app.use('/api/meal-gen', mealGenRouter);
+
+If those lines already exist, skip this task and move to Task 4.
+
+
+══════════════════════════════════════════════════════════════
+TASK 4: Update src/App.jsx — add MealPlanPage route
+══════════════════════════════════════════════════════════════
+
+Open src/App.jsx.
+
+Check if this import already exists near the top:
+import MealPlanPage from './pages/MealPlanPage'
+
+If it does NOT exist, add it after the last existing import line.
+
+Check if this route already exists in the <Routes> block:
+<Route path="/meal-plan" element={<ProtectedRoute><MealPlanPage /></ProtectedRoute>} />
+
+If it does NOT exist, add it inside the <Routes> block alongside the other protected routes.
+
+If both already exist, skip this task.
+
+
+══════════════════════════════════════════════════════════════
+FINAL: Start the development server
+══════════════════════════════════════════════════════════════
+
+Run: npm run dev
+
+Both Vite (frontend) and the Express backend should start.
+
+In the terminal output, you should see lines like:
+✅ NutriNext API running on port 5000
+[ICMR] icmr_nutrition_constants_part1.ts: ✓ found
+[ICMR] icmr_nutrition_constants_part2.ts: ✓ found
+[ICMR] icmr_nutrition_constants_part3.ts: ✓ found
+[ICMR] icmr_nutrition_constants_part4.ts: ✓ found
+[ICMR] icmr_nutrition_constants_corrections.ts: ✓ found
+
+If any file shows ✗ MISSING, it means you need to upload it to server/engine/icmr/.
+If there are any build errors, report them EXACTLY as shown — do not guess fixes.

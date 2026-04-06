@@ -8,6 +8,7 @@ const { computeMemberModifiers } = require('../engine/obmp');
 const { splitBudget }            = require('../engine/budgetEngine');
 const { calculateHarmonyScore }  = require('../engine/harmonyScore');
 const { getICMRCalorieTarget, ICMR_MACRO_TARGETS } = require('../engine/icmrConstants');
+const { buildICMRSupplementaryContext, logICMRFileStatus } = require('../engine/icmrFileReader');
 
 const jobs = new Map();
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent';
@@ -88,6 +89,9 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
       source:    m.daily_calorie_target ? 'profile_calculated' : 'icmr_rda_lookup',
     };
   }
+
+  update(36, 'Loading ICMR supplementary context from files...');
+  const icmrSupplementaryContext = buildICMRSupplementaryContext(members);
 
   update(38, 'Calculating Harmony Score...');
   const harmonyScore = calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers);
@@ -250,6 +254,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `Actual measured GI values (ICMR Annexure III DGI_2024): Rice=78 (HIGH), Plain dosa=79 (HIGH), ` +
     `Wheat chapati=62 (MEDIUM), Idli+sambar=69 (MEDIUM), Toor dal=43 (LOW), Moong dal=42 (LOW), ` +
     `Chana=38 (LOW), Vada+sambar=37 (LOW). For diabetic members: prefer LOW GI bases.\n\n` +
+    `${icmrSupplementaryContext}\n` +
     `===OUTPUT FORMAT — RETURN ONLY THIS VALID JSON, NO MARKDOWN===\n` +
     `{\n` +
     `  "days": [\n` +
@@ -352,5 +357,7 @@ function getNextMonday() {
   d.setHours(0, 0, 0, 0);
   return d;
 }
+
+logICMRFileStatus();
 
 module.exports = router;
