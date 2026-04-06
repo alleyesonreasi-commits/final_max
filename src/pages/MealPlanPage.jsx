@@ -265,7 +265,12 @@ export default function MealPlanPage() {
           weeklyContextId: ctx.id || null,
         }),
       })
-      const body = await res.json()
+      const text = await res.text()
+      if (!text) throw new Error('Server returned empty response (status ' + res.status + ')')
+      let body
+      try { body = JSON.parse(text) } catch (_) {
+        throw new Error('Server error (status ' + res.status + '): ' + text.slice(0, 200))
+      }
       if (body.error) throw new Error(body.error)
       pollJob(body.jobId)
     } catch (e) {

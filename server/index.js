@@ -3,6 +3,7 @@ const cors = require('cors')
 const multer = require('multer')
 const fetch = require('node-fetch')
 const FormData = require('form-data')
+const path = require('path')
 require('dotenv').config()
 
 const app = express()
@@ -233,8 +234,17 @@ app.use('/api/meal-gen', mealGenRouter);
 const testEngineRouter = require('./routes/testEngine');
 app.use('/api/test-engine', testEngineRouter);
 
-app.listen(PORT, () => {
-  console.log(`\n✅ NutriNext API running on port ${PORT}`)
+const distPath = path.join(__dirname, '..', 'dist')
+if (process.env.NODE_ENV === 'production') {
+  app.use(express.static(distPath))
+  app.get('/{*any}', (req, res) => {
+    res.sendFile(path.join(distPath, 'index.html'))
+  })
+}
+
+const prodPort = process.env.NODE_ENV === 'production' ? 5000 : PORT
+app.listen(prodPort, () => {
+  console.log(`\n✅ NutriNext API running on port ${prodPort}`)
   console.log(`   Sarvam: ${SARVAM_KEY ? '✓ key found' : '✗ MISSING — check .env'}`)
   console.log(`   Gemini: ${GEMINI_KEY ? '✓ key found' : '✗ MISSING — check .env'}\n`)
 })

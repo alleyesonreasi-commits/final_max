@@ -46,6 +46,12 @@ localPort = 5001
 externalPort = 3002
 
 [deployment]
-deploymentTarget = "static"
+deploymentTarget = "autoscale"
 build = ["npm", "run", "build"]
 publicDir = "dist"
+run = ["node", "server/index.js"]
+
+[userenv]
+
+[userenv.production]
+NODE_ENV = "production"

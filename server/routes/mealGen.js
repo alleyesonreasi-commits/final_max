@@ -109,17 +109,23 @@ async function fetchRecipePool(members, weeklyContext) {
 
 // POST /api/meal-gen/generate
 router.post('/generate', async (req, res) => {
-  const { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, userId, weeklyContextId } = req.body;
-  if (!family || !members?.length || !weeklyContext || !budget) {
-    return res.status(400).json({ error: 'Missing required fields: family, members, weeklyContext, budget' });
+  try {
+    const { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, userId, weeklyContextId } = req.body || {};
+    console.log('[MealGen] /generate hit — family:', !!family, 'members:', members?.length, 'ctx:', !!weeklyContext, 'budget:', !!budget);
+    if (!family || !members?.length || !weeklyContext || !budget) {
+      return res.status(400).json({ error: 'Missing required fields: family, members, weeklyContext, budget' });
+    }
+    const jobId = `job_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
+    jobs.set(jobId, { status: 'running', progress: 5, message: 'Starting generation...', result: null, error: null });
+    runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart, familyId, userId, weeklyContextId }).catch(err => {
+      console.error('[MealGen] Fatal error:', err);
+      jobs.set(jobId, { status: 'error', progress: 0, message: err.message, result: null, error: err.message });
+    });
+    res.json({ jobId });
+  } catch (err) {
+    console.error('[MealGen] /generate route error:', err);
+    res.status(500).json({ error: 'Server error: ' + err.message });
   }
-  const jobId = `job_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
-  jobs.set(jobId, { status: 'running', progress: 5, message: 'Starting generation...', result: null, error: null });
-  runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart, familyId, userId, weeklyContextId }).catch(err => {
-    console.error('[MealGen] Fatal error:', err);
-    jobs.set(jobId, { status: 'error', progress: 0, message: err.message, result: null, error: err.message });
-  });
-  res.json({ jobId });
 });
 
 // GET /api/meal-gen/status/:jobId
