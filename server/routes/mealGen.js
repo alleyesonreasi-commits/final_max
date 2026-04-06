@@ -29,6 +29,17 @@ async function callGemini(prompt, apiKey, maxTokens = 8192) {
   try { return JSON.parse(text); } catch (e) {
     const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
     if (last > 0) { try { return JSON.parse(text.slice(0, last + 1)); } catch (_) {} }
+    let repaired = text;
+    let openBraces = (repaired.match(/\{/g) || []).length;
+    let closeBraces = (repaired.match(/\}/g) || []).length;
+    let openBrackets = (repaired.match(/\[/g) || []).length;
+    let closeBrackets = (repaired.match(/\]/g) || []).length;
+    repaired = repaired.replace(/,\s*$/, '');
+    if (repaired.match(/:\s*"[^"]*$/)) repaired += '"';
+    if (repaired.match(/:\s*$/)) repaired += 'null';
+    while (closeBrackets < openBrackets) { repaired += ']'; closeBrackets++; }
+    while (closeBraces < openBraces) { repaired += '}'; closeBraces++; }
+    try { return JSON.parse(repaired); } catch (_) {}
     throw new Error('Failed to parse Gemini JSON: ' + text.slice(0, 300));
   }
 }
@@ -293,7 +304,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
 
   let mealPlanResult;
   try {
-    mealPlanResult = await callGemini(mealPlanPrompt, apiKey, 8192);
+    mealPlanResult = await callGemini(mealPlanPrompt, apiKey, 16384);
   } catch (e) {
     throw new Error('Meal plan generation failed: ' + e.message);
   }
