@@ -80,7 +80,9 @@ server/
 │   ├── conflict.js              # 5-level conflict detection (allergy→religious→clinical→age→goals)
 │   ├── obmp.js                  # One Base Many Plates — per-member plate modifications
 │   ├── budgetEngine.js          # Regional food cost baselines + budget splitting (staples/perishables/buffer)
-│   └── harmonyScore.js          # Family dietary harmony scoring (0-100)
+│   ├── harmonyScore.js          # Family dietary harmony scoring (0-100)
+│   ├── conflictEngine.js       # Composite wrapper: computeConstraintPacket (combines conflict + obmp + harmony + meds)
+│   └── calorieCalculator.js    # Wrapper: getMemberDailyTarget (wraps getICMRCalorieTarget with meal splits)
 ├── routes/
 │   ├── mealGen.js               # Meal plan generation API (3 Gemini calls: staples, meals, buffer)
 │   └── testEngine.js            # Internal engine test routes (ping, OBMP stress test, recipe DB check)

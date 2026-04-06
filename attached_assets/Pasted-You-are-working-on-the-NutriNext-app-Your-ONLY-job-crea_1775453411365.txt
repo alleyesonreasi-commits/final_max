@@ -1,0 +1,133 @@
+You are working on the NutriNext app.
+
+Your ONLY job: create exactly 2 new files in server/engine/. Nothing else.
+
+DO NOT touch any existing files. DO NOT modify package.json.
+DO NOT install anything. DO NOT rename existing files.
+
+First, read the existing files in server/engine/ and tell me their exact names.
+Then create these 2 wrapper files:
+
+══════════════════════════════════════════════════════════════
+TASK 1: Create server/engine/conflictEngine.js
+══════════════════════════════════════════════════════════════
+
+Look at the existing files in server/engine/. Find the file that contains
+a function called computeConstraintPacket OR a conflict/constraint engine.
+It is likely named conflict.js or similar.
+
+Create server/engine/conflictEngine.js with this content,
+replacing 'conflict' with whatever the actual filename is:
+
+--- BEGIN FILE ---
+'use strict';
+/**
+ * Wrapper — re-exports from the actual engine file.
+ * Created because testEngine.js requires '../engine/conflictEngine'.
+ */
+const actual = require('./conflict'); // ← Agent: replace 'conflict' with actual filename if different
+
+module.exports = {
+  computeConstraintPacket: actual.computeConstraintPacket,
+  computeMemberModifiers:  actual.computeMemberModifiers,
+  computeHarmonyScore:     actual.computeHarmonyScore,
+};
+--- END FILE ---
+
+
+══════════════════════════════════════════════════════════════
+TASK 2: Create server/engine/calorieCalculator.js
+══════════════════════════════════════════════════════════════
+
+Look at the existing files in server/engine/. Find the file that contains
+getMemberDailyTarget OR calorie calculation logic.
+It is likely named icmrConstants.js or similar.
+
+Create server/engine/calorieCalculator.js with this content,
+replacing 'icmrConstants' with whatever the actual filename is:
+
+--- BEGIN FILE ---
+'use strict';
+/**
+ * Wrapper — re-exports calorie calculation from the actual engine file.
+ * Created because testEngine.js requires '../engine/calorieCalculator'.
+ */
+const actual = require('./icmrConstants'); // ← Agent: replace with actual filename if different
+
+// getMemberDailyTarget may be named differently — check the actual file
+const getMemberDailyTarget =
+  actual.getMemberDailyTarget ||
+  actual.getCalorieTarget     ||
+  actual.calculateCalories    ||
+  function(member) {
+    // Fallback inline implementation if function not found in actual file
+    const age      = parseInt(member.age) || 25;
+    const gender   = (member.gender || 'male').toLowerCase();
+    const activity = member.activity_level || 'sedentary';
+    const goal     = member.primary_goal || '';
+
+    const TABLE = [
+      { ageMin:1,  ageMax:3,  gender:'both',   activity:'any',               kcal:1060, protein:16.7 },
+      { ageMin:4,  ageMax:6,  gender:'both',   activity:'any',               kcal:1350, protein:20.1 },
+      { ageMin:7,  ageMax:9,  gender:'both',   activity:'any',               kcal:1690, protein:29.5 },
+      { ageMin:10, ageMax:12, gender:'both',   activity:'any',               kcal:2020, protein:39.9 },
+      { ageMin:13, ageMax:15, gender:'male',   activity:'any',               kcal:2330, protein:54.3 },
+      { ageMin:13, ageMax:15, gender:'female', activity:'any',               kcal:2060, protein:51.9 },
+      { ageMin:16, ageMax:18, gender:'male',   activity:'any',               kcal:2640, protein:63.0 },
+      { ageMin:16, ageMax:18, gender:'female', activity:'any',               kcal:2060, protein:55.5 },
+      { ageMin:18, ageMax:59, gender:'male',   activity:'sedentary',         kcal:2110, protein:54   },
+      { ageMin:18, ageMax:59, gender:'male',   activity:'lightly_active',    kcal:2310, protein:54   },
+      { ageMin:18, ageMax:59, gender:'male',   activity:'moderately_active', kcal:2710, protein:54   },
+      { ageMin:18, ageMax:59, gender:'male',   activity:'very_active',       kcal:3490, protein:54   },
+      { ageMin:18, ageMax:59, gender:'female', activity:'sedentary',         kcal:1660, protein:46   },
+      { ageMin:18, ageMax:59, gender:'female', activity:'lightly_active',    kcal:1820, protein:46   },
+      { ageMin:18, ageMax:59, gender:'female', activity:'moderately_active', kcal:2130, protein:46   },
+      { ageMin:18, ageMax:59, gender:'female', activity:'very_active',       kcal:2740, protein:46   },
+      { ageMin:60, ageMax:120,gender:'male',   activity:'any',               kcal:1900, protein:54   },
+      { ageMin:60, ageMax:120,gender:'female', activity:'any',               kcal:1490, protein:46   },
+    ];
+
+    let row = TABLE.find(r =>
+      age >= r.ageMin && age <= r.ageMax &&
+      (r.gender === 'both' || r.gender === gender) &&
+      (r.activity === 'any' || r.activity === activity)
+    ) || TABLE.find(r =>
+      age >= r.ageMin && age <= r.ageMax &&
+      (r.gender === 'both' || r.gender === gender)
+    ) || { kcal: 2000, protein: 50 };
+
+    let kcal = row.kcal;
+    if (goal === 'weight_loss')                          kcal = Math.round(kcal * 0.85);
+    if (goal === 'weight_gain' || goal === 'build_muscle') kcal = Math.round(kcal * 1.15);
+
+    return {
+      memberId:      member.id,
+      memberName:    member.name,
+      dailyKcal:     Math.round(kcal),
+      dailyProteinG: Math.round(row.protein * 10) / 10,
+      breakfastKcal: Math.round(kcal * 0.25),
+      lunchKcal:     Math.round(kcal * 0.35),
+      dinnerKcal:    Math.round(kcal * 0.40),
+    };
+  };
+
+module.exports = { getMemberDailyTarget };
+--- END FILE ---
+
+
+══════════════════════════════════════════════════════════════
+FINAL: After creating both files, run this command:
+══════════════════════════════════════════════════════════════
+
+curl -s http://localhost:5000/api/test-engine/ping
+
+Expected output:
+{"status":"ENGINE_OK","conflictEngine":true,"calorieCalculator":true}
+
+If still ENGINE_ERROR — paste the exact new error message.
+If ENGINE_OK — also run:
+curl -s -X POST http://localhost:5000/api/test-engine/obmp \
+  -H "Content-Type: application/json" \
+  -d "{}" | head -c 500
+
+Report both outputs exactly.
