@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import {
-  ArrowLeft, Calendar, ChefHat, Clock, Flame, Leaf, AlertTriangle,
+  ArrowLeft, Calendar, Clock, Flame, AlertTriangle,
   ShoppingCart, Apple, Sparkles, ChevronDown, ChevronUp, Loader2,
   Heart, Shield, Users, Wallet, TrendingUp, UtensilsCrossed,
   CheckCircle2, XCircle, Info, RefreshCw, Star
@@ -51,7 +51,6 @@ export default function MealPlanPage() {
   const [activeTab, setActiveTab] = useState('meals')
   const [savedToDb, setSavedToDb] = useState(false)
   const [saveError, setSaveError] = useState(null)
-  const [loadingPrevious, setLoadingPrevious] = useState(false)
 
   useEffect(() => {
     if (!user) return
@@ -81,6 +80,41 @@ export default function MealPlanPage() {
         festival_fast_this_week: false,
       })))
       setBudget({ total_monthly_budget: '' })
+
+      try {
+        const { data: plans } = await supabase
+          .from('meal_plans')
+          .select('*')
+          .eq('family_id', fam.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+
+        if (plans && plans.length > 0) {
+          const p = plans[0]
+          const { data: groceries } = await supabase
+            .from('grocery_lists')
+            .select('*')
+            .eq('meal_plan_id', p.id)
+
+          const staplesRow = groceries?.find(g => g.list_type === 'staples')
+          const bufferRow = groceries?.find(g => g.list_type === 'buffer')
+
+          setResult({
+            mealPlan: {
+              days: p.days,
+              conflictsResolved: p.conflicts_resolved,
+              nutritionalSummary: p.nutritional_summary,
+            },
+            harmonyScore: p.harmony_score_breakdown,
+            memberCalorieTargets: p.member_calorie_targets,
+            staplesItems: staplesRow?.items || [],
+            bufferItems: bufferRow?.items || [],
+          })
+          setSavedToDb(true)
+          setStep('result')
+        }
+      } catch (_) {}
+
       setLoading(false)
     }
     load()
@@ -229,52 +263,6 @@ export default function MealPlanPage() {
     }
   }
   savePlanRef.current = savePlanToSupabase
-
-  useEffect(() => {
-    if (!user || !family) return
-    let cancelled = false
-    async function loadPreviousPlan() {
-      setLoadingPrevious(true)
-      try {
-        const { data: plans } = await supabase
-          .from('meal_plans')
-          .select('*')
-          .eq('family_id', family.id)
-          .order('created_at', { ascending: false })
-          .limit(1)
-
-        if (cancelled) return
-        if (plans && plans.length > 0) {
-          const p = plans[0]
-          const { data: groceries } = await supabase
-            .from('grocery_lists')
-            .select('*')
-            .eq('meal_plan_id', p.id)
-
-          if (cancelled) return
-          const staplesRow = groceries?.find(g => g.list_type === 'staples')
-          const bufferRow = groceries?.find(g => g.list_type === 'buffer')
-
-          setResult({
-            mealPlan: {
-              days: p.days,
-              conflictsResolved: p.conflicts_resolved,
-              nutritionalSummary: p.nutritional_summary,
-            },
-            harmonyScore: p.harmony_score_breakdown,
-            memberCalorieTargets: p.member_calorie_targets,
-            staplesItems: staplesRow?.items || [],
-            bufferItems: bufferRow?.items || [],
-          })
-          setSavedToDb(true)
-          setStep('result')
-        }
-      } catch (_) {}
-      if (!cancelled) setLoadingPrevious(false)
-    }
-    loadPreviousPlan()
-    return () => { cancelled = true }
-  }, [user, family])
 
   if (loading) {
     return (
