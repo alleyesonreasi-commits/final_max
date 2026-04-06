@@ -14,11 +14,17 @@ function calculateHarmonyScore(members, conflicts, medicationDirectives, memberM
     score -= 5;
     deductions.push({ points: 5, reason: 'Jain member and non-veg member require separate base dishes' });
   }
-  const hasKidney  = members.some(m => (m.health_conditions || []).some(c => c.includes('kidney') || c === 'ckd'));
+  const CKD_KEYS = ['kidney_issues', 'ckd', 'ckd_early', 'ckd_moderate', 'ckd_dialysis'];
+  const hasKidney  = members.some(m => (m.health_conditions || []).some(c => CKD_KEYS.includes(c)));
   const hasMuscle  = members.some(m => m.primary_goal === 'build_muscle');
-  if (hasKidney && hasMuscle) {
+  const hasDialysisOnly = members.every(m => {
+    const conds = m.health_conditions || [];
+    const kidneyConds = conds.filter(c => CKD_KEYS.includes(c));
+    return kidneyConds.length === 0 || kidneyConds.includes('ckd_dialysis');
+  });
+  if (hasKidney && hasMuscle && !hasDialysisOnly) {
     score -= 5;
-    deductions.push({ points: 5, reason: 'Kidney patient and muscle-builder have opposing protein needs' });
+    deductions.push({ points: 5, reason: 'Kidney patient (non-dialysis) and muscle-builder have opposing protein needs' });
   }
   const hasDiabetic    = members.some(m => (m.health_conditions || []).some(c => c.includes('diabetes')));
   const hasUnderweight = members.some(m => m.primary_goal === 'weight_gain');
@@ -35,9 +41,9 @@ function calculateHarmonyScore(members, conflicts, medicationDirectives, memberM
   }
 
   if (medicationDirectives.length > 0) {
-    const a = Math.min(9, medicationDirectives.length * 3);
-    score += a;
-    additions.push({ points: a, reason: `${medicationDirectives.length} medication absorption windows correctly scheduled (ICMR-verified)` });
+    const d = Math.min(9, medicationDirectives.length * 3);
+    score -= d;
+    deductions.push({ points: d, reason: `${medicationDirectives.length} medication(s) add clinical meal-timing constraints` });
   }
 
   score = Math.max(0, Math.min(100, score));

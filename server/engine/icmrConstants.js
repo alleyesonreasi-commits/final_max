@@ -34,6 +34,7 @@ const ICMR_CALORIE_TABLE = [
   { label:'Adult Woman Heavy',    ageMin:18,ageMax:59, gender:'female', activity:'heavy',    kcal:2850, proteinG:55,    perKg:false, refWeightKg:55   },
   { label:'Pregnant Woman',      ageMin:18, ageMax:45, gender:'female', activity:'sedentary',kcal:2020, proteinG:72,    perKg:false, refWeightKg:65   },
   { label:'Lactating 0–6m',      ageMin:18, ageMax:45, gender:'female', activity:'any',      kcal:2245, proteinG:77,    perKg:false, refWeightKg:null },
+  { label:'Lactating 6–12m',     ageMin:18, ageMax:45, gender:'female', activity:'any',      kcal:2070, proteinG:68,    perKg:false, refWeightKg:null },
   { label:'Elderly Man >60y',    ageMin:60, ageMax:120,gender:'male',   activity:'sedentary',kcal:1710, proteinG:62,    perKg:false, refWeightKg:null },
   { label:'Elderly Woman >60y',  ageMin:60, ageMax:120,gender:'female', activity:'sedentary',kcal:1500, proteinG:56,    perKg:false, refWeightKg:null },
 ];
@@ -195,7 +196,19 @@ const ICMR_CLINICAL_RULES = {
   },
 
   kidney_issues: {
-    geminiDirective: 'KIDNEY DISEASE (CKD): Low protein — avoid high-protein additions. Avoid high-potassium foods in excess (raw tomato in large amounts, banana, potato, coconut water). Avoid high-phosphorus foods (limit dairy). Strict low-sodium (max 5g salt/day per ICMR). No high-protein supplements.',
+    geminiDirective: 'KIDNEY DISEASE (CKD — general): Moderate protein restriction. Avoid high-potassium foods in excess (banana, potato, coconut water). Avoid high-phosphorus foods (limit dairy). Strict low-sodium (max 5g salt/day per ICMR). No high-protein supplements.',
+  },
+
+  ckd_early: {
+    geminiDirective: 'CKD EARLY STAGE (ICMR): Moderate protein restriction — 0.8g/kg/day. Strict low-sodium (max 5g salt/day). Limit processed foods. Include whole grains, vegetables, moderate dal. Avoid high-protein supplements. Monitor potassium but no strict restriction yet.',
+  },
+
+  ckd_moderate: {
+    geminiDirective: 'CKD MODERATE STAGE (ICMR): Restricted protein — 0.6g/kg/day. Strict low-sodium (<5g salt). LIMIT potassium (avoid banana, coconut water, potato, tomato, spinach in excess — double-boil high-K vegetables). LIMIT phosphorus (avoid dairy in excess, processed cheese, carbonated drinks). Small frequent meals preferred.',
+  },
+
+  ckd_dialysis: {
+    geminiDirective: 'CKD DIALYSIS STAGE (ICMR — PROTEIN REVERSAL): HIGHER protein needed — 1.0–1.2g/kg/day (dialysis removes protein). Include high-quality protein at every meal (dal, paneer, egg, fish). STRICT potassium and phosphorus limits remain. Strict low-sodium. Fluid restriction applies — account for dal/sambar liquid volume. Small frequent meals.',
   },
 };
 

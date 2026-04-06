@@ -59,7 +59,17 @@ function detectConflicts(family, members) {
       hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.anaemia.geminiDirective}`);
     }
 
-    if (conditions.includes('kidney_issues') || conditions.includes('ckd')) {
+    if (conditions.includes('ckd_dialysis')) {
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: 'ckd_dialysis' });
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.ckd_dialysis.geminiDirective}`);
+    } else if (conditions.includes('ckd_moderate')) {
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: 'ckd_moderate' });
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.ckd_moderate.geminiDirective}`);
+    } else if (conditions.includes('ckd_early')) {
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: 'ckd_early' });
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.ckd_early.geminiDirective}`);
+    } else if (conditions.includes('kidney_issues') || conditions.includes('ckd')) {
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: 'kidney_issues' });
       hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.kidney_issues.geminiDirective}`);
     }
 

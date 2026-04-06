@@ -110,6 +110,14 @@ function computeConstraintPacket(family, members) {
       if (c === 'diabetes' || c === 'diabetes_type_2') warnings.push('Diabetic: Low GI foods preferred. Limit rice to 150g. No sugar/maida.');
       if (c === 'hypertension') warnings.push('Hypertensive: Max 5g salt/day. High potassium foods recommended.');
       if (c === 'anaemia') warnings.push('Anaemic: Pair iron-rich foods with Vitamin C. Avoid tea/coffee with meals.');
+      if (c === 'pcos') warnings.push('PCOS: Low GI, high fibre. Include flaxseed, turmeric, walnuts. No refined carbs/sugar.');
+      if (c === 'hypothyroid') warnings.push('Hypothyroid: No soy/tofu. Goitrogen vegetables (cabbage, cauliflower, broccoli) must be cooked, max 2x/week.');
+      if (c === 'high_cholesterol') warnings.push('High cholesterol: Max 1 tsp ghee/butter. No deep-frying. Include flaxseed, oats, pulses.');
+      if (c === 'obesity') warnings.push('Obesity: Portions -20%. No fried foods. High fibre, millets 20-30% of cereals.');
+      if (c === 'ckd_early') warnings.push('CKD Early: Protein 0.8g/kg/day. Low sodium. Monitor potassium.');
+      if (c === 'ckd_moderate') warnings.push('CKD Moderate: Protein 0.6g/kg/day. Limit potassium and phosphorus. Double-boil high-K vegetables.');
+      if (c === 'ckd_dialysis') warnings.push('CKD Dialysis: HIGHER protein 1.0-1.2g/kg/day (reversal). Strict potassium/phosphorus. Fluid restriction.');
+      if ((c === 'kidney_issues' || c === 'ckd') && !conditions.some(x => x.startsWith('ckd_'))) warnings.push('Kidney: Low protein. Limit potassium and phosphorus. Low sodium.');
     }
 
     const substitutes = {};
