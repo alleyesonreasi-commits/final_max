@@ -117,6 +117,7 @@ src/
   - `POST /api/ai/profile-chat` — Gemini 2.5 Pro AI profile chat
   - `POST /api/meal-gen/generate` — Start async meal plan generation (returns jobId)
   - `GET /api/meal-gen/status/:jobId` — Poll generation progress/result
+  - `POST /api/meal-gen/recipe` — Phase 3 on-demand recipe generation (step-by-step with clinical warnings)
 - **concurrently** runs both Vite + Express via single `npm run dev`
 
 ## Environment Variables (Replit Secrets)
@@ -166,6 +167,8 @@ src/
 - Save flow: Form/AI → Review step → handleSave() → Supabase insert
 - Meal plan save: Backend uses `supabaseAdmin` (service role key, bypasses RLS) to insert into `meal_plans` + `grocery_lists` after generation completes
 - Meal plan flow: Budget setup → Weekly context form → Generate → poll status → backend saves to Supabase → frontend reloads from DB
+- Recipe pool: `fetchRecipePool()` in mealGen.js queries Supabase `recipes` table (if it exists), filters by diet/cook-time, samples up to 100 names, injects into Gemini prompt to constrain recipe name selection
+- Phase 3 recipe: Tapping a meal card in MealPlanPage opens a bottom sheet modal, calls `POST /api/meal-gen/recipe` which sends recipe name + member plates to Gemini and returns step-by-step instructions with inline clinical warnings
 - On meal plan page mount, loads most recent saved plan from Supabase (if any)
 - All 21 member fields + calorie target are stored, matching form + AI chat exactly
 

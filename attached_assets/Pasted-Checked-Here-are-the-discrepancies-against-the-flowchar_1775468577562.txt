@@ -1,0 +1,26 @@
+Checked. Here are the discrepancies against the flowchart:
+
+**1. Phase 2 — Recipe pool (Filtered SQL) is completely missing**
+Flowchart: Gemini receives 80–120 recipe names filtered from the Supabase recipes table.
+Reality: `mealGen.js` sends zero SQL queries to the recipes table. Gemini invents recipe names freely. The 12,771 recipe database is never used.
+
+**2. Phase 3 — On-Demand Recipe Generator is not built**
+Flowchart: User taps a meal → Call 3 (3–5 sec) formats stored modifiers into step-level inline warnings.
+Reality: `MealPlanPage.jsx` just displays the raw stored data. There is no Phase 3 Gemini call. No step-level warnings injected. This entire phase is absent.
+
+**3. Wrong Gemini model**
+Prompt specified `gemini-2.0-flash`. Replit used `gemini-2.5-pro` in `mealGen.js`. This is ~10× slower and more expensive — kills the <90 second generation target.
+
+**4. Schema mismatch — columns don't exist**
+`mealGen.js` inserts `weekly_context` and `budget_input` into `meal_plans`, but `schema.sql` has neither column. These inserts will silently fail or error depending on Supabase strictness.
+
+**5. `icmrFileReader.js` injects raw TypeScript text into Gemini**
+It `fs.readFileSync`s the `.ts` files and dumps the raw TypeScript source code (with `export const`, `as const`, type annotations) into the Gemini prompt. This is not parsed — Gemini receives TypeScript syntax garbage, not structured data.
+
+**6. Duplicate conflict engine**
+Both `conflictEngine.js` (wrapper) and `conflict.js` (actual) exist. `mealGen.js` imports `conflict.js` directly. `conflictEngine.js` exists only for the test route. The deduplication logic in `conflictEngine.js` (`DIET_HIERARCHY`, `DIET_ALIAS`, `normalizeDiet`) runs separately from what `mealGen.js` uses — so the test and production engines can diverge.
+
+**7. No `weekly_contexts` column in `meal_plans`**
+`mealGen.js` also tries to insert `weekly_context_id` (from the old prompt design) but the actual schema has no such FK column in `meal_plans`.
+
+**Priority order to fix:** 3 → 4 → 5 → 1 → 2 → 6

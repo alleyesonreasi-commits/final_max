@@ -50,6 +50,63 @@ async function callGemini(prompt, apiKey, maxTokens = 8192) {
   }
 }
 
+async function fetchRecipePool(members, weeklyContext) {
+  const SUPA_URL = process.env.VITE_SUPABASE_URL;
+  const SUPA_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!SUPA_URL || !SUPA_KEY) {
+    console.warn('[RecipePool] Supabase env missing — skipping pool fetch');
+    return [];
+  }
+
+  const dietTypes = members.map(m => (m.dietary_type || '').toLowerCase());
+  const hasJain   = dietTypes.some(d => d.includes('jain'));
+  const hasNonVeg = dietTypes.some(d => d.includes('non_veg') || d === 'non_vegetarian');
+
+  let dietFilter;
+  if (hasJain)        dietFilter = 'Jain';
+  else if (!hasNonVeg) dietFilter = 'Vegetarian';
+  else                 dietFilter = null;
+
+  const cookTime = weeklyContext.weekday_cooking_time || 'no_limit';
+  const maxMins  = cookTime === 'under_20_mins' ? 20 : cookTime === '20_40_mins' ? 40 : 999;
+
+  let url = `${SUPA_URL}/rest/v1/recipes?select=recipe_name,diet,course,total_time_mins&limit=200&order=recipe_name`;
+  if (dietFilter) url += `&diet=ilike.*${encodeURIComponent(dietFilter)}*`;
+  if (maxMins < 999) url += `&total_time_mins=lte.${maxMins}`;
+
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'apikey': SUPA_KEY,
+        'Authorization': `Bearer ${SUPA_KEY}`,
+        'Accept': 'application/json',
+      },
+    });
+    if (!res.ok) {
+      console.warn('[RecipePool] Supabase query failed:', res.status);
+      return [];
+    }
+    const rows = await res.json();
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+
+    const seen = new Set();
+    const unique = rows.filter(r => {
+      if (!r.recipe_name || seen.has(r.recipe_name)) return false;
+      seen.add(r.recipe_name);
+      return true;
+    });
+
+    const shuffled = unique.sort(() => Math.random() - 0.5);
+    const pool     = shuffled.slice(0, 100);
+
+    console.log(`[RecipePool] Fetched ${pool.length} recipes (diet: ${dietFilter || 'all'}, maxMins: ${maxMins})`);
+    return pool.map(r => r.recipe_name);
+  } catch (err) {
+    console.warn('[RecipePool] Fetch error:', err.message);
+    return [];
+  }
+}
+
 // POST /api/meal-gen/generate
 router.post('/generate', async (req, res) => {
   const { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, userId, weeklyContextId } = req.body;
@@ -120,6 +177,9 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
 
   update(36, 'Loading ICMR supplementary context from files...');
   const icmrSupplementaryContext = buildICMRSupplementaryContext(members);
+
+  update(37, 'Fetching recipe pool from database...');
+  const recipePool = await fetchRecipePool(members, weeklyContext);
 
   update(38, 'Calculating Harmony Score...');
   const harmonyScore = calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers);
@@ -213,6 +273,13 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `Millets ${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_min}–${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_max}% of cereal weight | ` +
     `Cereal:Pulse ratio ${ICMR_MACRO_TARGETS.cerealPulseRatioRecommended}`;
 
+  const recipePoolBlock = recipePool.length > 0
+    ? `===RECIPE POOL — USE ONLY THESE RECIPE NAMES (from 12,771 Indian recipe database)===\n` +
+      `You MUST choose recipe names ONLY from this list. Do not invent names not in this list.\n` +
+      `If a recipe is unsuitable for a member's constraints, pick the next closest one from the list.\n` +
+      recipePool.join('\n')
+    : '===RECIPE POOL===\nNo pool available — generate appropriate Indian recipe names freely.';
+
   // ── PHASE 2: GEMINI CALL 1 — STAPLES ────────────────────────────────────────
   update(45, `Generating monthly staples list within ₹${split.staples}...`);
 
@@ -279,6 +346,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `For each meal: generate ONE base dish for the whole family. ` +
     `Then specify per-member modifications in memberPlates using the pre-computed plate modifiers above ` +
     `(pull-before, additives, withheld). You only choose the recipe — clinical logic is pre-computed.\n\n` +
+    `${recipePoolBlock}\n\n` +
     `===ICMR GI GUIDANCE===\n` +
     `Actual measured GI values (ICMR Annexure III DGI_2024): Rice=78 (HIGH), Plain dosa=79 (HIGH), ` +
     `Wheat chapati=62 (MEDIUM), Idli+sambar=69 (MEDIUM), Toor dal=43 (LOW), Moong dal=42 (LOW), ` +
@@ -481,5 +549,68 @@ function getNextMonday() {
 }
 
 logICMRFileStatus();
+
+const GEMINI_FLASH_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+
+router.post('/recipe', async (req, res) => {
+  const { recipeName, memberPlates, members } = req.body;
+  if (!recipeName) return res.status(400).json({ error: 'recipeName required' });
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return res.status(500).json({ error: 'GEMINI_API_KEY not set' });
+
+  const plateEntries = memberPlates ? Object.entries(memberPlates) : [];
+  const memberModSummary = plateEntries.map(([name, plate]) => {
+    const parts = [];
+    if ((plate.modifications || []).length)  parts.push(`modifications: ${plate.modifications.join('; ')}`);
+    if ((plate.additives || []).length)       parts.push(`add: ${plate.additives.join('; ')}`);
+    if (plate.pullBefore)                     parts.push(`pull before: ${plate.pullBefore}`);
+    if (plate.clinicalWarning)                parts.push(`⚕️ ${plate.clinicalWarning}`);
+    return parts.length ? `${name}: ${parts.join(' | ')}` : null;
+  }).filter(Boolean).join('\n');
+
+  const prompt =
+    `You are an Indian recipe formatter. Generate a complete recipe for "${recipeName}".\n\n` +
+    `PER-MEMBER PLATE MODIFICATIONS (pre-computed by clinical engine — inject inline, do not change them):\n` +
+    `${memberModSummary || 'None — standard recipe for all members.'}\n\n` +
+    `OUTPUT RULES:\n` +
+    `1. Write 4–6 steps numbered 1, 2, 3...\n` +
+    `2. Each step is ONE sentence describing the cooking action.\n` +
+    `3. After any step that involves a clinically relevant ingredient (salt, oil, sugar, chilli, dairy, spinach, rice), ` +
+    `inject a member-specific warning on the NEXT LINE formatted exactly as:\n` +
+    `   ⚠ [MemberName]: [modification]\n` +
+    `   Use ONLY warnings from the pre-computed per-member plates above. Do not invent new clinical decisions.\n` +
+    `4. List ingredients as a JSON array of strings BEFORE the steps.\n` +
+    `5. Return ONLY valid JSON — no markdown, no backticks:\n` +
+    `{"ingredients":["500g toor dal","2 tomatoes","salt to taste"],` +
+    `"steps":[` +
+    `{"stepNum":1,"text":"Wash and soak the dal for 20 minutes.","warnings":[]},` +
+    `{"stepNum":2,"text":"Add salt and cook in a pressure cooker for 3 whistles.","warnings":["⚠ Papa: Use half quantity of salt and add lemon instead (hypertension)"]}` +
+    `],"prepTimeMin":30,"servings":4}`;
+
+  try {
+    const r = await fetch(`${GEMINI_FLASH_URL}?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.4, maxOutputTokens: 2048 },
+      }),
+    });
+    const data = await r.json();
+    if (!data.candidates?.[0]) throw new Error('No candidates returned');
+    let text = data.candidates[0].content.parts[0].text || '';
+    text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    let recipe;
+    try { recipe = JSON.parse(text); }
+    catch (_) {
+      const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+      recipe = last > 0 ? JSON.parse(text.slice(0, last + 1)) : { ingredients: [], steps: [], prepTimeMin: 30 };
+    }
+    res.json({ recipe });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 module.exports = router;

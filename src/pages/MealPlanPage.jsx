@@ -71,9 +71,44 @@ export default function MealPlanPage() {
   const [expandedMember, setExpandedMember] = useState(null)
   const [activeDay,    setActiveDay]    = useState(0)
   const pollRef = useRef(null)
+  const [recipeModal,   setRecipeModal]   = useState(null)
+  const [recipeLoading, setRecipeLoading] = useState(false)
+  const [recipeData,    setRecipeData]    = useState(null)
+  const [recipeError,   setRecipeError]   = useState('')
 
   useEffect(() => { if (user) load() }, [user])
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
+
+  async function openRecipeModal(meal) {
+    setRecipeModal({ recipeName: meal.recipeName, mealType: meal.slot || '', memberPlates: meal.memberPlates || {} })
+    setRecipeData(null)
+    setRecipeError('')
+    setRecipeLoading(true)
+    try {
+      const res = await fetch('/api/meal-gen/recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipeName:   meal.recipeName,
+          memberPlates: meal.memberPlates || {},
+          members:      members,
+        }),
+      })
+      const body = await res.json()
+      if (body.error) throw new Error(body.error)
+      setRecipeData(body.recipe)
+    } catch (err) {
+      setRecipeError('Could not generate recipe: ' + err.message)
+    } finally {
+      setRecipeLoading(false)
+    }
+  }
+
+  function closeRecipeModal() {
+    setRecipeModal(null)
+    setRecipeData(null)
+    setRecipeError('')
+  }
 
   async function load() {
     setState('loading'); setError(''); setSaveError('')
@@ -601,6 +636,7 @@ export default function MealPlanPage() {
             [15,'Conflict detection engine'],
             [25,'Medication absorption windows'],
             [35,'ICMR calorie targets per member'],
+            [37,'Recipe pool from database'],
             [38,'Harmony Score calculation'],
             [45,'Monthly staples list (Gemini Call 1)'],
             [60,'21 personalised meals — One Base, Many Plates (Gemini Call 2)'],
@@ -644,7 +680,7 @@ export default function MealPlanPage() {
               <h1 className="text-xl font-black text-slate-800">This Week's Plan</h1>
               <p className="text-xs text-slate-400">Week of {mealPlan.week_start}</p>
             </div>
-            <button onClick={() => { setState('context_review') }}
+            <button onClick={() => setState('context_review')}
               className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-[#00C58A] transition font-bold">
               <RefreshCw size={13}/> Regenerate
             </button>
@@ -690,10 +726,10 @@ export default function MealPlanPage() {
             </div>
           </div>
 
-          {(Array.isArray(conflicts) ? conflicts : conflicts.resolved||[]).length > 0 && (
+          {(Array.isArray(conflicts)?conflicts:conflicts.resolved||[]).length > 0 && (
             <div className={`${glass} p-4`}>
               <p className="text-xs font-black text-[#00C58A] uppercase tracking-wide mb-3">Conflicts Resolved Automatically</p>
-              {(Array.isArray(conflicts) ? conflicts : conflicts.resolved||[]).map((c,i)=>(
+              {(Array.isArray(conflicts)?conflicts:conflicts.resolved||[]).map((c,i)=>(
                 <div key={i} className="flex items-start gap-2 text-sm text-slate-600 mb-1.5">
                   <CheckCircle2 size={14} className="text-[#00C58A] mt-0.5 shrink-0"/>{c}
                 </div>
@@ -702,7 +738,7 @@ export default function MealPlanPage() {
           )}
 
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {(days.length ? days : WEEK_DAYS.map(d=>({dayName:d}))).map((day,i)=>(
+            {(days.length?days:WEEK_DAYS.map(d=>({dayName:d}))).map((day,i)=>(
               <button key={i} onClick={() => setActiveDay(i)}
                 className={`shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
                   activeDay===i?'bg-[#00C58A] text-white shadow-lg':'bg-white/60 text-slate-600 border border-white/50'
@@ -716,19 +752,21 @@ export default function MealPlanPage() {
             const meal = dayData.meals?.[mealType]
             if (!meal?.recipeName) return null
             return (
-              <div key={mealType} className={`${glass} p-5`}>
+              <button key={mealType} onClick={() => openRecipeModal({ ...meal, slot: mealType })}
+                className={`${glass} p-5 w-full text-left hover:scale-[1.01] active:scale-[0.99] transition-all duration-200`}>
                 <div className="flex items-center justify-between mb-3">
                   <div>
                     <span className="text-[10px] font-black text-[#00C58A] uppercase tracking-widest">{mealType}</span>
                     <h3 className="text-base font-black text-slate-800 leading-tight">{meal.recipeName}</h3>
                   </div>
-                  <div className="flex gap-3 text-xs text-slate-400 shrink-0">
+                  <div className="flex items-center gap-3 text-xs text-slate-400 shrink-0">
                     {meal.prepTimeMin && <span className="flex items-center gap-1"><Clock size={11}/>{meal.prepTimeMin}m</span>}
                     {meal.estimatedCost > 0 && <span>₹{meal.estimatedCost}</span>}
+                    <span className="text-[#00C58A] font-bold text-[10px]">Tap for recipe →</span>
                   </div>
                 </div>
                 {meal.memberPlates && Object.entries(meal.memberPlates).map(([name, plate])=>(
-                  <div key={name} className="mt-3 pl-4 border-l-2 border-[#00C58A]/30">
+                  <div key={name} className="mt-2 pl-4 border-l-2 border-[#00C58A]/30">
                     <p className="text-xs font-black text-slate-700">
                       {name} <span className="font-normal text-slate-400">{plate.portionNote}</span>
                     </p>
@@ -741,17 +779,14 @@ export default function MealPlanPage() {
                     {plate.clinicalWarning && (
                       <p className="text-xs text-red-500 mt-0.5 font-semibold">🩺 {plate.clinicalWarning}</p>
                     )}
-                    {plate.pullBefore && (
-                      <p className="text-xs text-blue-500 mt-0.5">🖐 {plate.pullBefore}</p>
-                    )}
                   </div>
                 ))}
                 {(dayData.fastingMembers||[]).length > 0 && (
-                  <p className="mt-3 text-xs text-amber-600 bg-amber-50 rounded-xl px-3 py-2">
+                  <p className="mt-2 text-xs text-amber-600 bg-amber-50 rounded-xl px-3 py-2">
                     🌙 {dayData.fastingMembers.join(', ')} fasting — {dayData.fastingMealSuggestion}
                   </p>
                 )}
-              </div>
+              </button>
             )
           }) : (
             <div className={`${glass} p-8 text-center text-slate-400`}>
@@ -773,13 +808,109 @@ export default function MealPlanPage() {
                   </div>
                 ))}
               </div>
-              <button onClick={() => navigate('/grocery')}
-                className={btnGreen + ' w-full'}>
+              <button onClick={() => navigate('/grocery')} className={btnGreen + ' w-full'}>
                 View Full Grocery List <ArrowRight size={15}/>
               </button>
             </div>
           )}
         </div>
+
+        {recipeModal && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center">
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={closeRecipeModal}/>
+            <div className="relative w-full max-w-2xl bg-white rounded-t-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden"
+              onClick={e => e.stopPropagation()}>
+
+              <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-slate-100 shrink-0">
+                <div>
+                  <p className="text-[10px] font-black text-[#00C58A] uppercase tracking-widest">{recipeModal.mealType}</p>
+                  <h2 className="text-lg font-black text-slate-800 leading-tight">{recipeModal.recipeName}</h2>
+                </div>
+                <button onClick={closeRecipeModal}
+                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 hover:bg-slate-200 transition">
+                  ✕
+                </button>
+              </div>
+
+              <div className="overflow-y-auto px-6 py-5 flex-1">
+                {recipeLoading && (
+                  <div className="flex flex-col items-center justify-center py-12 gap-3">
+                    <Loader2 size={28} className="animate-spin text-[#00C58A]"/>
+                    <p className="text-slate-400 text-sm">Generating recipe with clinical modifications...</p>
+                  </div>
+                )}
+
+                {recipeError && (
+                  <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-red-700 text-sm">
+                    {recipeError}
+                  </div>
+                )}
+
+                {recipeData && !recipeLoading && (
+                  <>
+                    <div className="mb-5">
+                      <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Ingredients</h3>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(recipeData.ingredients||[]).map((ing, i) => (
+                          <div key={i} className="flex items-start gap-2 text-sm text-slate-700">
+                            <span className="text-[#00C58A] font-black shrink-0 mt-0.5">·</span>
+                            {ing}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Steps</h3>
+                      <div className="space-y-4">
+                        {(recipeData.steps||[]).map(step => (
+                          <div key={step.stepNum}>
+                            <div className="flex items-start gap-3">
+                              <span className="w-7 h-7 rounded-full bg-[#00C58A]/10 text-[#00C58A] font-black text-sm flex items-center justify-center shrink-0 mt-0.5">
+                                {step.stepNum}
+                              </span>
+                              <p className="text-sm text-slate-700 leading-relaxed pt-0.5">{step.text}</p>
+                            </div>
+                            {(step.warnings||[]).map((w, wi) => (
+                              <div key={wi} className="ml-10 mt-1.5 flex items-start gap-2 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+                                <span className="text-amber-500 text-sm shrink-0">⚠</span>
+                                <p className="text-xs text-amber-800 font-semibold">{w.replace(/^⚠\s*/,'')}</p>
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {recipeModal.memberPlates && Object.keys(recipeModal.memberPlates).length > 0 && (
+                      <div className="mt-6 pt-5 border-t border-slate-100">
+                        <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Plate Summary</h3>
+                        <div className="space-y-3">
+                          {Object.entries(recipeModal.memberPlates).map(([name, plate]) => (
+                            <div key={name} className="bg-slate-50 rounded-2xl p-4">
+                              <p className="font-black text-slate-800 text-sm mb-1">{name}
+                                <span className="font-normal text-slate-400 ml-1">{plate.portionNote}</span>
+                              </p>
+                              {(plate.modifications||[]).map((m,i) => (
+                                <p key={i} className="text-xs text-amber-700">⚠ {m}</p>
+                              ))}
+                              {(plate.additives||[]).map((a,i) => (
+                                <p key={i} className="text-xs text-green-700">+ {a}</p>
+                              ))}
+                              {plate.pullBefore && (
+                                <p className="text-xs text-blue-700 font-semibold">🖐 {plate.pullBefore}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     )
   }

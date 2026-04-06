@@ -1,0 +1,537 @@
+ Recipe Pool (Filtered SQL)
+Replit Agent Prompt
+You are working on NutriNext. Your ONLY job is to add recipe pool filtering to the meal generation engine.
+
+DO NOT touch: any frontend file, AuthContext.jsx, supabase.js, Dashboard.jsx, FamilySetup.jsx, conflict.js, obmp.js, harmonyScore.js, budgetEngine.js, calorieCalculator.js, conflictEngine.js, icmrConstants.js, icmrFileReader.js, medicationRules.js, testEngine.js, or any .ts file.
+
+TASK: Edit ONLY server/routes/mealGen.js
+Do exactly two things:
+1. Add the recipe pool fetch function shown below ABOVE the `router.post('/generate'` line
+2. In runGeneration(), call it at update(38,...) and inject the result into the meal plan prompt
+
+--- ADD THIS FUNCTION above router.post('/generate') ---
+
+async function fetchRecipePool(members, weeklyContext) {
+  const SUPA_URL = process.env.VITE_SUPABASE_URL;
+  const SUPA_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!SUPA_URL || !SUPA_KEY) {
+    console.warn('[RecipePool] Supabase env missing — skipping pool fetch');
+    return [];
+  }
+
+  // Determine strictest diet filter
+  const dietTypes = members.map(m => (m.dietary_type || '').toLowerCase());
+  const hasJain   = dietTypes.some(d => d.includes('jain'));
+  const hasVeg    = dietTypes.some(d => d.includes('veg'));
+  const hasNonVeg = dietTypes.some(d => d.includes('non_veg') || d === 'non_vegetarian');
+
+  let dietFilter;
+  if (hasJain)        dietFilter = 'Jain';
+  else if (!hasNonVeg) dietFilter = 'Vegetarian';
+  else                 dietFilter = null; // no filter — allow all
+
+  // Collect conditions for tag boosting
+  const conditions = [...new Set(
+    members.flatMap(m => m.health_conditions || []).filter(c => c && c !== 'none')
+  )];
+  const cookTime = weeklyContext.weekday_cooking_time || 'no_limit';
+  const maxMins  = cookTime === 'under_20_mins' ? 20 : cookTime === '20_40_mins' ? 40 : 999;
+
+  // Build query — fetch 200 candidates, sample 80-120
+  let url = `${SUPA_URL}/rest/v1/recipes?select=recipe_name,diet,course,total_time_mins&limit=200&order=recipe_name`;
+  if (dietFilter) url += `&diet=ilike.*${encodeURIComponent(dietFilter)}*`;
+  if (maxMins < 999) url += `&total_time_mins=lte.${maxMins}`;
+
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'apikey': SUPA_KEY,
+        'Authorization': `Bearer ${SUPA_KEY}`,
+        'Accept': 'application/json',
+      },
+    });
+    if (!res.ok) {
+      console.warn('[RecipePool] Supabase query failed:', res.status);
+      return [];
+    }
+    const rows = await res.json();
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+
+    // Dedupe by name
+    const seen = new Set();
+    const unique = rows.filter(r => {
+      if (!r.recipe_name || seen.has(r.recipe_name)) return false;
+      seen.add(r.recipe_name);
+      return true;
+    });
+
+    // Sample: take up to 100
+    const shuffled = unique.sort(() => Math.random() - 0.5);
+    const pool     = shuffled.slice(0, 100);
+
+    console.log(`[RecipePool] Fetched ${pool.length} recipes (diet: ${dietFilter || 'all'}, maxMins: ${maxMins})`);
+    return pool.map(r => r.recipe_name);
+  } catch (err) {
+    console.warn('[RecipePool] Fetch error:', err.message);
+    return [];
+  }
+}
+
+--- EDIT runGeneration() ---
+
+Find this line in runGeneration():
+  update(38, 'Calculating Harmony Score...');
+
+INSERT the following TWO lines BEFORE that line:
+  update(37, 'Fetching recipe pool from database...');
+  const recipePool = await fetchRecipePool(members, weeklyContext);
+
+Then find the variable `icmrMacroContext` and the line that assigns it.
+AFTER that assignment, ADD this:
+
+  const recipePoolBlock = recipePool.length > 0
+    ? `===RECIPE POOL — USE ONLY THESE RECIPE NAMES (from 12,771 Indian recipe database)===\n` +
+      `You MUST choose recipe names ONLY from this list. Do not invent names not in this list.\n` +
+      `If a recipe is unsuitable for a member's constraints, pick the next closest one from the list.\n` +
+      recipePool.join('\n')
+    : '===RECIPE POOL===\nNo pool available — generate appropriate Indian recipe names freely.';
+
+Then find the line inside mealPlanPrompt that contains:
+  `===ICMR GI GUIDANCE===\n`
+
+IMMEDIATELY BEFORE that line (still inside the mealPlanPrompt string), ADD:
+  `${recipePoolBlock}\n\n` +
+
+Save the file. Run npm run dev. Report any errors exactly.
+
+Fix 3 — Phase 3 On-Demand Recipe Generator
+Replit Agent Prompt
+You are working on NutriNext. Your job is to add Phase 3 On-Demand Recipe Generation.
+When a user taps a meal card in MealPlanPage.jsx, a bottom sheet slides up, calls Gemini to
+generate the full recipe with step-level inline warnings, and displays it.
+
+DO NOT touch: AuthContext.jsx, supabase.js, Dashboard.jsx, FamilySetup.jsx, server/index.js,
+or any engine file.
+
+TASK 1: Add a new backend route to server/routes/mealGen.js
+
+Find the line: module.exports = router;
+INSERT the following BEFORE that line:
+
+// POST /api/meal-gen/recipe
+// Generates a full step-by-step recipe with inline per-member warnings
+// Called on-demand when user taps a meal card (Phase 3)
+router.post('/recipe', async (req, res) => {
+  const { recipeName, memberPlates, members } = req.body;
+  if (!recipeName) return res.status(400).json({ error: 'recipeName required' });
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return res.status(500).json({ error: 'GEMINI_API_KEY not set' });
+
+  // Build per-member modification map for step injection
+  const plateEntries = memberPlates ? Object.entries(memberPlates) : [];
+  const memberModSummary = plateEntries.map(([name, plate]) => {
+    const parts = [];
+    if ((plate.modifications || []).length)  parts.push(`modifications: ${plate.modifications.join('; ')}`);
+    if ((plate.additives || []).length)       parts.push(`add: ${plate.additives.join('; ')}`);
+    if (plate.pullBefore)                     parts.push(`pull before: ${plate.pullBefore}`);
+    if (plate.clinicalWarning)                parts.push(`⚕️ ${plate.clinicalWarning}`);
+    return parts.length ? `${name}: ${parts.join(' | ')}` : null;
+  }).filter(Boolean).join('\n');
+
+  const prompt =
+    `You are an Indian recipe formatter. Generate a complete recipe for "${recipeName}".\n\n` +
+    `PER-MEMBER PLATE MODIFICATIONS (pre-computed by clinical engine — inject inline, do not change them):\n` +
+    `${memberModSummary || 'None — standard recipe for all members.'}\n\n` +
+    `OUTPUT RULES:\n` +
+    `1. Write 4–6 steps numbered 1, 2, 3...\n` +
+    `2. Each step is ONE sentence describing the cooking action.\n` +
+    `3. After any step that involves a clinically relevant ingredient (salt, oil, sugar, chilli, dairy, spinach, rice), ` +
+    `inject a member-specific warning on the NEXT LINE formatted exactly as:\n` +
+    `   ⚠ [MemberName]: [modification]\n` +
+    `   Use ONLY warnings from the pre-computed per-member plates above. Do not invent new clinical decisions.\n` +
+    `4. List ingredients as a JSON array of strings BEFORE the steps.\n` +
+    `5. Return ONLY valid JSON — no markdown, no backticks:\n` +
+    `{"ingredients":["500g toor dal","2 tomatoes","salt to taste"],` +
+    `"steps":[` +
+    `{"stepNum":1,"text":"Wash and soak the dal for 20 minutes.","warnings":[]},` +
+    `{"stepNum":2,"text":"Add salt and cook in a pressure cooker for 3 whistles.","warnings":["⚠ Papa: Use half quantity of salt and add lemon instead (hypertension)"]}` +
+    `],"prepTimeMin":30,"servings":4}`;
+
+  try {
+    const r = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.4, maxOutputTokens: 2048 },
+      }),
+    });
+    const data = await r.json();
+    if (!data.candidates?.[0]) throw new Error('No candidates returned');
+    let text = data.candidates[0].content.parts[0].text || '';
+    text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    let recipe;
+    try { recipe = JSON.parse(text); }
+    catch (_) {
+      const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+      recipe = last > 0 ? JSON.parse(text.slice(0, last + 1)) : { ingredients: [], steps: [], prepTimeMin: 30 };
+    }
+    res.json({ recipe });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+
+TASK 2: Replace ONLY the view_plan section of src/pages/MealPlanPage.jsx
+
+Find the line:
+  if (state === 'view_plan' && mealPlan) {
+
+Replace EVERYTHING from that line to the line:
+  return null
+}
+
+with this COMPLETE replacement block:
+
+  if (state === 'view_plan' && mealPlan) {
+    const days      = mealPlan.days || []
+    const harmony   = mealPlan.harmony_score_breakdown || {}
+    const conflicts = mealPlan.conflicts_resolved || []
+    const dayData   = days[activeDay]
+    const mealTypes = ['breakfast','lunch','dinner']
+
+    return (
+      <div className="min-h-screen pb-24"><Bg/>
+        <div className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
+
+          <div className={`${glass} p-5 flex items-center justify-between`}>
+            <div>
+              <h1 className="text-xl font-black text-slate-800">This Week's Plan</h1>
+              <p className="text-xs text-slate-400">Week of {mealPlan.week_start}</p>
+            </div>
+            <button onClick={() => setState('context_review')}
+              className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-[#00C58A] transition font-bold">
+              <RefreshCw size={13}/> Regenerate
+            </button>
+          </div>
+
+          {saveError && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex gap-3">
+              <AlertTriangle size={18} className="text-amber-500 shrink-0 mt-0.5"/>
+              <p className="text-amber-700 text-xs font-medium leading-relaxed">{saveError}</p>
+            </div>
+          )}
+
+          <div className={`${glassDark} p-5`}>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Shield size={18} className="text-[#00C58A]"/>
+                <span className="text-white font-black text-sm">Family Harmony Score</span>
+              </div>
+              <span className={`text-xs px-3 py-1 rounded-full font-bold ${
+                harmony.tier==='Excellent'?'bg-green-500/20 text-green-400':
+                harmony.tier==='Good'?'bg-blue-500/20 text-blue-400':'bg-amber-500/20 text-amber-400'
+              }`}>{harmony.tier||'N/A'}</span>
+            </div>
+            <div className="flex items-center gap-5">
+              <div className="relative w-16 h-16 shrink-0">
+                <svg viewBox="0 0 36 36" className="w-16 h-16 -rotate-90">
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="3"/>
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="#00C58A" strokeWidth="3"
+                    strokeDasharray={`${(harmony.score||80)*0.88} 88`} strokeLinecap="round"/>
+                </svg>
+                <span className="absolute inset-0 flex items-center justify-center text-white font-black text-sm">
+                  {harmony.score||80}
+                </span>
+              </div>
+              <div className="flex-1 space-y-1.5">
+                {(harmony.deductions||[]).slice(0,2).map((d,i)=>(
+                  <p key={i} className="text-xs text-red-400">−{d.points} {d.reason}</p>
+                ))}
+                {(harmony.additions||[]).slice(0,2).map((a,i)=>(
+                  <p key={i} className="text-xs text-green-400">+{a.points} {a.reason}</p>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {(Array.isArray(conflicts)?conflicts:conflicts.resolved||[]).length > 0 && (
+            <div className={`${glass} p-4`}>
+              <p className="text-xs font-black text-[#00C58A] uppercase tracking-wide mb-3">Conflicts Resolved Automatically</p>
+              {(Array.isArray(conflicts)?conflicts:conflicts.resolved||[]).map((c,i)=>(
+                <div key={i} className="flex items-start gap-2 text-sm text-slate-600 mb-1.5">
+                  <CheckCircle2 size={14} className="text-[#00C58A] mt-0.5 shrink-0"/>{c}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {(days.length?days:WEEK_DAYS.map(d=>({dayName:d}))).map((day,i)=>(
+              <button key={i} onClick={() => setActiveDay(i)}
+                className={`shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                  activeDay===i?'bg-[#00C58A] text-white shadow-lg':'bg-white/60 text-slate-600 border border-white/50'
+                }`}>
+                {(day.dayName||WEEK_DAYS[i]).slice(0,3)}
+              </button>
+            ))}
+          </div>
+
+          {dayData ? mealTypes.map(mealType => {
+            const meal = dayData.meals?.[mealType]
+            if (!meal?.recipeName) return null
+            return (
+              <button key={mealType} onClick={() => openRecipeModal(meal)}
+                className={`${glass} p-5 w-full text-left hover:scale-[1.01] active:scale-[0.99] transition-all duration-200`}>
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <span className="text-[10px] font-black text-[#00C58A] uppercase tracking-widest">{mealType}</span>
+                    <h3 className="text-base font-black text-slate-800 leading-tight">{meal.recipeName}</h3>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs text-slate-400 shrink-0">
+                    {meal.prepTimeMin && <span className="flex items-center gap-1"><Clock size={11}/>{meal.prepTimeMin}m</span>}
+                    {meal.estimatedCost > 0 && <span>₹{meal.estimatedCost}</span>}
+                    <span className="text-[#00C58A] font-bold text-[10px]">Tap for recipe →</span>
+                  </div>
+                </div>
+                {meal.memberPlates && Object.entries(meal.memberPlates).map(([name, plate])=>(
+                  <div key={name} className="mt-2 pl-4 border-l-2 border-[#00C58A]/30">
+                    <p className="text-xs font-black text-slate-700">
+                      {name} <span className="font-normal text-slate-400">{plate.portionNote}</span>
+                    </p>
+                    {(plate.modifications||[]).length>0 && (
+                      <p className="text-xs text-amber-600 mt-0.5">⚠ {plate.modifications.join(' · ')}</p>
+                    )}
+                    {(plate.additives||[]).length>0 && (
+                      <p className="text-xs text-green-600 mt-0.5">+ {plate.additives.join(' · ')}</p>
+                    )}
+                    {plate.clinicalWarning && (
+                      <p className="text-xs text-red-500 mt-0.5 font-semibold">🩺 {plate.clinicalWarning}</p>
+                    )}
+                  </div>
+                ))}
+                {(dayData.fastingMembers||[]).length > 0 && (
+                  <p className="mt-2 text-xs text-amber-600 bg-amber-50 rounded-xl px-3 py-2">
+                    🌙 {dayData.fastingMembers.join(', ')} fasting — {dayData.fastingMealSuggestion}
+                  </p>
+                )}
+              </button>
+            )
+          }) : (
+            <div className={`${glass} p-8 text-center text-slate-400`}>
+              <p className="font-semibold">No meals for this day.</p>
+            </div>
+          )}
+
+          {groceryLists.length > 0 && (
+            <div className={`${glass} p-5`}>
+              <div className="flex items-center gap-2 mb-3">
+                <ShoppingCart size={16} className="text-[#00C58A]"/>
+                <span className="font-black text-slate-800 text-sm">Grocery Lists Generated</span>
+              </div>
+              <div className="flex gap-2 flex-wrap mb-4">
+                {groceryLists.map(list=>(
+                  <div key={list.id} className="bg-white/50 rounded-xl px-3 py-2 text-xs border border-white/60">
+                    <span className="font-black capitalize text-slate-700">{list.list_type}</span>
+                    <span className="text-slate-400 ml-2">{fmt(list.total_cost)}</span>
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => navigate('/grocery')} className={btnGreen + ' w-full'}>
+                View Full Grocery List <ArrowRight size={15}/>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Phase 3 Recipe Modal */}
+        {recipeModal && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center"
+            onClick={e => { if (e.target === e.currentTarget) closeRecipeModal() }}>
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm"/>
+            <div className="relative w-full max-w-2xl bg-white rounded-t-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
+
+              {/* Modal header */}
+              <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-slate-100 shrink-0">
+                <div>
+                  <p className="text-[10px] font-black text-[#00C58A] uppercase tracking-widest">{recipeModal.mealType}</p>
+                  <h2 className="text-lg font-black text-slate-800 leading-tight">{recipeModal.recipeName}</h2>
+                </div>
+                <button onClick={closeRecipeModal}
+                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 hover:bg-slate-200 transition">
+                  ✕
+                </button>
+              </div>
+
+              {/* Modal body */}
+              <div className="overflow-y-auto px-6 py-5 flex-1">
+                {recipeLoading && (
+                  <div className="flex flex-col items-center justify-center py-12 gap-3">
+                    <Loader2 size={28} className="animate-spin text-[#00C58A]"/>
+                    <p className="text-slate-400 text-sm">Generating recipe with clinical modifications...</p>
+                  </div>
+                )}
+
+                {recipeError && (
+                  <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-red-700 text-sm">
+                    {recipeError}
+                  </div>
+                )}
+
+                {recipeData && !recipeLoading && (
+                  <>
+                    {/* Ingredients */}
+                    <div className="mb-5">
+                      <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Ingredients</h3>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(recipeData.ingredients||[]).map((ing, i) => (
+                          <div key={i} className="flex items-start gap-2 text-sm text-slate-700">
+                            <span className="text-[#00C58A] font-black shrink-0 mt-0.5">·</span>
+                            {ing}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Steps */}
+                    <div>
+                      <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Steps</h3>
+                      <div className="space-y-4">
+                        {(recipeData.steps||[]).map(step => (
+                          <div key={step.stepNum}>
+                            <div className="flex items-start gap-3">
+                              <span className="w-7 h-7 rounded-full bg-[#00C58A]/10 text-[#00C58A] font-black text-sm flex items-center justify-center shrink-0 mt-0.5">
+                                {step.stepNum}
+                              </span>
+                              <p className="text-sm text-slate-700 leading-relaxed pt-0.5">{step.text}</p>
+                            </div>
+                            {(step.warnings||[]).map((w, wi) => (
+                              <div key={wi} className="ml-10 mt-1.5 flex items-start gap-2 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+                                <span className="text-amber-500 text-sm shrink-0">⚠</span>
+                                <p className="text-xs text-amber-800 font-semibold">{w.replace(/^⚠\s*/,'')}</p>
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Per-member plate summary */}
+                    {recipeModal.memberPlates && Object.keys(recipeModal.memberPlates).length > 0 && (
+                      <div className="mt-6 pt-5 border-t border-slate-100">
+                        <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Plate Summary</h3>
+                        <div className="space-y-3">
+                          {Object.entries(recipeModal.memberPlates).map(([name, plate]) => (
+                            <div key={name} className="bg-slate-50 rounded-2xl p-4">
+                              <p className="font-black text-slate-800 text-sm mb-1">{name}
+                                <span className="font-normal text-slate-400 ml-1">{plate.portionNote}</span>
+                              </p>
+                              {(plate.modifications||[]).map((m,i) => (
+                                <p key={i} className="text-xs text-amber-700">⚠ {m}</p>
+                              ))}
+                              {(plate.additives||[]).map((a,i) => (
+                                <p key={i} className="text-xs text-green-700">+ {a}</p>
+                              ))}
+                              {plate.pullBefore && (
+                                <p className="text-xs text-blue-700 font-semibold">🖐 {plate.pullBefore}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return null
+}
+
+
+TASK 3: In src/pages/MealPlanPage.jsx, add state and helper functions for the recipe modal.
+
+Find the line:
+  const pollRef = useRef(null)
+
+ADD these lines IMMEDIATELY AFTER it:
+  const [recipeModal,   setRecipeModal]   = useState(null)
+  const [recipeLoading, setRecipeLoading] = useState(false)
+  const [recipeData,    setRecipeData]    = useState(null)
+  const [recipeError,   setRecipeError]   = useState('')
+
+Then find the line:
+  useEffect(() => { if (user) load() }, [user])
+
+ADD these functions IMMEDIATELY AFTER it:
+
+  async function openRecipeModal(meal) {
+    setRecipeModal({ recipeName: meal.recipeName, mealType: meal.slot || '', memberPlates: meal.memberPlates || {} })
+    setRecipeData(null)
+    setRecipeError('')
+    setRecipeLoading(true)
+    try {
+      const res = await fetch('/api/meal-gen/recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipeName:   meal.recipeName,
+          memberPlates: meal.memberPlates || {},
+          members:      members,
+        }),
+      })
+      const body = await res.json()
+      if (body.error) throw new Error(body.error)
+      setRecipeData(body.recipe)
+    } catch (err) {
+      setRecipeError('Could not load recipe: ' + err.message)
+    } finally {
+      setRecipeLoading(false)
+    }
+  }
+
+  function closeRecipeModal() {
+    setRecipeModal(null)
+    setRecipeData(null)
+    setRecipeError('')
+  }
+
+
+TASK 4: The meal card onClick currently calls openRecipeModal(meal) but the meal object
+doesn't have a .slot property. Fix: pass the mealType into the call.
+
+In the view_plan section, find:
+  onClick={() => openRecipeModal(meal)}
+
+Replace with:
+  onClick={() => openRecipeModal({ ...meal, slot: mealType })}
+
+
+Run npm run dev. Report any errors exactly.
+
+Test Steps
+Test 1 — Recipe pool logged in terminal
+Generate a meal plan. In the Replit server terminal, look for:
+[RecipePool] Fetched 87 recipes (diet: Vegetarian, maxMins: 999)
+A number between 1 and 100 must appear. PASS ✅ / FAIL ❌
+Test 2 — Gemini uses pool names
+After generation, look at meal_plans.days in Supabase. The recipe names like "Dal Makhani", "Aloo Gobi" etc. should match names that exist in your recipes table. Open the recipes table and search one name. PASS ✅ / FAIL ❌
+Test 3 — Tap a meal opens modal
+On the meal plan view, tap any breakfast/lunch/dinner card. A bottom sheet must slide up from the bottom with the recipe name in the header. A spinner must show for 2–5 seconds. PASS ✅ / FAIL ❌
+Test 4 — Ingredients and steps appear
+After the spinner, ingredients list (bullet points, 2-column grid) and numbered steps must appear. PASS ✅ / FAIL ❌
+Test 5 — Clinical warnings injected inline
+If any member has hypertension or diabetes, at least one step must have an amber warning box beneath it saying ⚠ [MemberName]: [modification]. PASS ✅ / FAIL ❌
+Test 6 — Plate summary at bottom of modal
+Below the steps, "Plate Summary" section shows each member's modifications, additives, and pull-before events. PASS ✅ / FAIL ❌
+Test 7 — Tap outside modal to close
+Tap the dark overlay outside the white modal sheet. Modal closes, returns to meal plan view. PASS ✅ / FAIL ❌
+Test 8 — Model is 2.0-flash
+In Replit server terminal after generation, confirm no latency over 90 seconds total. The old 2.5-pro model was causing 3–4 minute generations. PASS ✅ / FAIL ❌You are out of free messages until 7:30 PMUpgradeSonnet 4.6ExtendedClaude is AI and can make mistakes. Please double-check responses.ShareContentchat log previous(1).txttxtchat log previous(2).txttxtcurent_plan (1) (1).txttxtNutriNext_ParivarSehat_Complete_Blueprint.docxdocxPROJECT-TECHNICAL-DEEP-DIVE.mdmdchat log previous(3).txttxtchat log previous(3.1).txttxtchat log previous(3.2).txttxtchat log previous(4).txttxtchat log previous(4).txttxttemp.txttxticmr_nutrition_constants_part1.tstsicmr_nutrition_constants_part2.tstsicmr_nutrition_constants_part3.tstsicmr_nutrition_constants_part4.tstsicmr_nutrition_constants_corrections.tstsaudit_meal_gen (1).txttxt 
