@@ -1,0 +1,4060 @@
+=== FILE: server/engine/conflictEngine.js ===
+'use strict';
+const { detectConflicts } = require('./conflict');
+const { computeMemberModifiers } = require('./obmp');
+const { calculateHarmonyScore } = require('./harmonyScore');
+const { parseMedications, generateMedicationDirectives } = require('./medicationRules');
+
+const DIET_HIERARCHY = [
+  'jain_vegetarian',
+  'strictly_vegetarian',
+  'eggetarian',
+  'occasional_non_veg',
+  'non_vegetarian',
+  'mixed',
+];
+
+const DIET_ALIAS = {
+  'jain_veg':         'jain_vegetarian',
+  'strictly_veg':     'strictly_vegetarian',
+  'occasional_nonveg':'occasional_non_veg',
+  'non_veg':          'non_vegetarian',
+};
+
+function normalizeDiet(d) {
+  return DIET_ALIAS[d] || d || 'mixed';
+}
+
+function computeConstraintPacket(family, members) {
+  members = members.map(m => ({ ...m, dietary_type: normalizeDiet(m.dietary_type) }));
+  const { conflicts, hardConstraints } = detectConflicts(family, members);
+
+  const nameModMap = computeMemberModifiers(members);
+
+  const membersWithMeds = members
+    .filter(m => m.medications && m.medications.length > 0)
+    .map(m => ({
+      memberName: m.name,
+      medications: parseMedications(
+        (Array.isArray(m.medications) ? m.medications : [m.medications]).join(' ')
+      ),
+    }))
+    .filter(m => m.medications.length > 0);
+
+  const medicationDirectives = generateMedicationDirectives(membersWithMeds);
+
+  const harmony = calculateHarmonyScore(members, conflicts, medicationDirectives, nameModMap);
+
+  const memberModifierMap = {};
+  for (const member of members) {
+    const mod = nameModMap[member.name] || {};
+    const conditions = (member.health_conditions || []).filter(c => c && c !== 'none');
+    const allergies = (member.allergies || []).filter(a => a && a !== 'none');
+    const diet = member.dietary_type || '';
+
+    const hardExclusions = [...allergies];
+    if (diet === 'strictly_vegetarian' || diet === 'jain_vegetarian') {
+      hardExclusions.push('meat', 'fish', 'chicken', 'mutton', 'pork', 'beef', 'seafood');
+    }
+    if (diet === 'jain_vegetarian') {
+      hardExclusions.push('onion', 'garlic', 'potato', 'carrot', 'beet', 'beetroot', 'turnip', 'radish',
+        'leek', 'spring onion', 'green onion', 'scallion', 'ginger');
+    }
+    if (diet === 'eggetarian') {
+      hardExclusions.push('meat', 'fish', 'chicken', 'mutton', 'pork', 'beef', 'seafood');
+    }
+    hardExclusions.push(...(mod.withheld || []));
+
+    const pullBeforeTriggers = [];
+    if (mod.pullBefore) {
+      const match = mod.pullBefore.match(/BEFORE adding (.+)/i);
+      if (match) {
+        pullBeforeTriggers.push(...match[1].split(/[,/]/).map(s => s.trim()).filter(Boolean));
+      } else {
+        pullBeforeTriggers.push(mod.pullBefore);
+      }
+    }
+
+    let portionMultiplier = 1.0;
+    let portionNote = 'Standard portion';
+    const age = parseInt(member.age) || 25;
+    const goal = member.primary_goal || '';
+
+    if (goal === 'weight_loss' || conditions.includes('obesity')) {
+      portionMultiplier = 0.8;
+      portionNote = 'Reduced portion (-20%) for weight management';
+    } else if (goal === 'weight_gain' || goal === 'build_muscle') {
+      portionMultiplier = 1.15;
+      portionNote = 'Increased portion (+15%) for weight/muscle gain';
+    } else if (age < 5) {
+      portionMultiplier = 0.4;
+      portionNote = 'Toddler portion — soft/mashed texture';
+    } else if (age >= 5 && age <= 12) {
+      portionMultiplier = 0.65;
+      portionNote = 'Child-sized portion';
+    } else if (age >= 60) {
+      portionMultiplier = 0.85;
+      portionNote = 'Senior portion — soft, easy to chew';
+    }
+    if (diet === 'jain_vegetarian') {
+      portionNote = 'Jain: No root/allium vegetables (onion/garlic/potato/carrot/beet/radish/turnip/ginger/leek/scallion). Pull portion before adding these.';
+    }
+
+    const warnings = [];
+    const memberMeds = membersWithMeds.find(m => m.memberName === member.name);
+    if (memberMeds) {
+      for (const med of memberMeds.medications) {
+        warnings.push(med.rule.prompt_directive);
+      }
+    }
+    for (const c of conditions) {
+      if (c === 'diabetes' || c === 'diabetes_type_2') warnings.push('Diabetic: Low GI foods preferred. Limit rice to 150g. No sugar/maida.');
+      if (c === 'hypertension') warnings.push('Hypertensive: Max 5g salt/day. High potassium foods recommended.');
+      if (c === 'anaemia') warnings.push('Anaemic: Pair iron-rich foods with Vitamin C. Avoid tea/coffee with meals.');
+    }
+
+    const substitutes = {};
+    if (conditions.includes('diabetes') || conditions.includes('diabetes_type_2')) {
+      substitutes['white rice'] = 'brown rice or millet';
+      substitutes['sugar'] = 'stevia or no sweetener';
+    }
+    if (conditions.includes('high_cholesterol')) {
+      substitutes['ghee (excess)'] = 'minimal oil (1 tsp)';
+    }
+
+    memberModifierMap[member.id] = {
+      memberName: member.name,
+      portionMultiplier,
+      portionNote,
+      hardExclusions: [...new Set(hardExclusions)],
+      pullBeforeTriggers,
+      additives: mod.additives || [],
+      substitutes,
+      warnings,
+      modifications: mod.modifications || [],
+    };
+  }
+
+  const diets = members.map(m => m.dietary_type || 'mixed');
+  const familyStrictDiet = diets.reduce((strictest, d) => {
+    const si = DIET_HIERARCHY.indexOf(strictest);
+    const di = DIET_HIERARCHY.indexOf(d);
+    if (di === -1) return strictest;
+    return di < si ? d : strictest;
+  }, 'mixed');
+
+  const globalIngredientExclusions = [];
+  const allAllergies = members.flatMap(m => (m.allergies || []).filter(a => a && a !== 'none'));
+  globalIngredientExclusions.push(...new Set(allAllergies));
+  if (familyStrictDiet === 'jain_vegetarian') {
+    globalIngredientExclusions.push('onion', 'garlic', 'potato', 'carrot', 'beet', 'beetroot', 'turnip', 'radish',
+      'leek', 'spring onion', 'green onion', 'scallion', 'ginger');
+  }
+
+  return {
+    harmonyScore: harmony.score,
+    harmonyLabel: harmony.tier,
+    harmonySummary: harmony.summary,
+    familyStrictDiet,
+    globalIngredientExclusions: [...new Set(globalIngredientExclusions)],
+    conflictCount: conflicts.length,
+    conflicts,
+    hardConstraints,
+    medicationDirectives,
+    memberModifierMap,
+  };
+}
+
+module.exports = {
+  computeConstraintPacket,
+  detectConflicts,
+  computeMemberModifiers,
+  calculateHarmonyScore,
+};
+
+=== END: server/engine/conflictEngine.js ===
+
+=== FILE: server/engine/conflict.js ===
+'use strict';
+const { ICMR_CLINICAL_RULES, ICMR_SODIUM_RULES } = require('./icmrConstants');
+
+function detectConflicts(family, members) {
+  const conflicts = [];
+  const hardConstraints = [];
+
+  for (const member of members) {
+    // LEVEL 1 — Allergies (absolute, life-threatening)
+    const allergies = (member.allergies || []).filter(a => a && a !== 'none');
+    for (const allergy of allergies) {
+      conflicts.push({ level: 1, type: 'allergy', member: member.name, detail: allergy });
+      hardConstraints.push(`LEVEL-1 ABSOLUTE (ALLERGY): ${member.name} has ${allergy} allergy. NEVER include ${allergy} or any ${allergy}-containing ingredient in ANY meal this week. This overrides all other rules.`);
+    }
+
+    // LEVEL 2 — Religious / cultural rules (absolute)
+    const rel = member.religious_cultural_rules || 'none';
+    if (rel === 'jain_rules') {
+      conflicts.push({ level: 2, type: 'religious', member: member.name, detail: 'Jain — no root vegetables' });
+      hardConstraints.push(`LEVEL-2 ABSOLUTE (JAIN): ${member.name} follows Jain diet. NEVER use root vegetables — onion, garlic, potato, carrot, radish, beetroot, turnip, ginger, leek, spring onion, scallion — in ${member.name}'s portion. Pull ${member.name}'s portion BEFORE adding tadka/tempering.`);
+    }
+    if (rel === 'sattvic_no_onion_no_garlic') {
+      hardConstraints.push(`LEVEL-2 ABSOLUTE (SATTVIC): ${member.name} follows sattvic diet. No onion or garlic in ${member.name}'s portion.`);
+    }
+    if (rel === 'no_beef') hardConstraints.push(`LEVEL-2 ABSOLUTE: No beef for ${member.name}.`);
+    if (rel === 'no_pork')  hardConstraints.push(`LEVEL-2 ABSOLUTE: No pork for ${member.name}.`);
+
+    // Diet type constraints
+    const rawDiet = member.dietary_type || '';
+    const diet = ({ 'jain_veg':'jain_vegetarian', 'strictly_veg':'strictly_vegetarian', 'occasional_nonveg':'occasional_non_veg', 'non_veg':'non_vegetarian' })[rawDiet] || rawDiet;
+    if (diet === 'strictly_vegetarian' || diet === 'jain_vegetarian') {
+      hardConstraints.push(`LEVEL-2 ABSOLUTE: ${member.name} is strictly vegetarian. Zero meat/fish/eggs in any form for ${member.name}.`);
+    }
+    if (diet === 'eggetarian') {
+      hardConstraints.push(`${member.name} is eggetarian — no meat or fish, eggs are fine.`);
+    }
+
+    // LEVEL 4 — Clinical conditions (using ICMR-verified directives)
+    const conditions = member.health_conditions || [];
+
+    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes')) {
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: 'diabetes' });
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.diabetes_type_2.geminiDirective}`);
+    }
+
+    if (conditions.includes('hypertension')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.hypertension.geminiDirective}`);
+    }
+
+    if (conditions.includes('anaemia')) {
+      // Apply ICMR-corrected tea gap (1 hour, from corrections.ts)
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.anaemia.geminiDirective}`);
+    }
+
+    if (conditions.includes('kidney_issues') || conditions.includes('ckd')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.kidney_issues.geminiDirective}`);
+    }
+
+    if (conditions.includes('high_cholesterol')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.high_cholesterol.geminiDirective}`);
+    }
+
+    if (conditions.includes('pcos')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.pcos.geminiDirective}`);
+    }
+
+    if (conditions.includes('hypothyroid')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.hypothyroid.geminiDirective}`);
+    }
+
+    if (conditions.includes('obesity')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.obesity.geminiDirective}`);
+    }
+
+    // Age-based rules
+    const age = parseInt(member.age) || 25;
+    if (age < 5) {
+      hardConstraints.push(`LEVEL-4 (AGE <5): ${member.name} is under 5. All food must be soft/mashed. No whole spices. No chilli. High calorie density. Add extra ghee for calorie density per ICMR (${Math.round(92 * (member.weight_kg || 5.4))} kcal/day).`);
+    } else if (age >= 5 && age <= 12) {
+      hardConstraints.push(`CHILD (5–12): ${member.name} is school-age. Child-appropriate portions. Mild spice. Nutritious tiffin if needed.`);
+    } else if (age >= 60) {
+      hardConstraints.push(`SENIOR (60+): ${member.name} is 60+. Soft textures. Easy to chew. Higher calcium and protein needs per ICMR (protein RDA: ${member.gender === 'female' ? '56g' : '62g'}/day).`);
+    }
+
+    // LEVEL 5 — Goals
+    const goal = member.primary_goal || 'maintain';
+    if (goal === 'weight_loss') {
+      hardConstraints.push(`LEVEL-5 GOAL: ${member.name} is on weight loss. Energy deficit target: 500–750 kcal/day below TDEE (ICMR Guideline 9). Smaller portions (-20%). No fried foods. High-fibre, high-protein (15% of energy per ICMR) meals. Safe loss rate: 0.5 kg/week. Minimum diet: 1000 kcal/day.`);
+    }
+    if (goal === 'weight_gain' || goal === 'build_muscle') {
+      hardConstraints.push(`LEVEL-5 GOAL: ${member.name} wants to gain weight/build muscle. Extra protein side (sprouts/boiled egg/paneer). Calorie-dense additions (ghee, nuts, extra dal). Do not reduce portions.`);
+    }
+  }
+
+  // Family-level dietary splits
+  const dietTypes = [...new Set(members.map(m => m.dietary_type || ''))];
+  if (dietTypes.some(d => d.includes('non_veg') || d === 'non-vegetarian') &&
+      dietTypes.some(d => d.includes('vegetarian'))) {
+    conflicts.push({ level: 2, type: 'dietary_split', detail: 'veg and non-veg members' });
+    hardConstraints.push('NOTE: Family has both vegetarian and non-veg members. Base dish MUST be vegetarian. Non-veg additions provided as optional side/accompaniment for non-veg members only, clearly labelled in memberPlates.');
+  }
+
+  return { conflicts, hardConstraints };
+}
+
+module.exports = { detectConflicts };
+
+=== END: server/engine/conflict.js ===
+
+=== FILE: server/engine/calorieCalculator.js ===
+'use strict';
+const { getICMRCalorieTarget } = require('./icmrConstants');
+
+function getMemberDailyTarget(member) {
+  const target = getICMRCalorieTarget(member);
+  let kcal = target.kcal;
+
+  const goal = member.primary_goal || '';
+  if (goal === 'weight_loss')                              kcal = Math.round(kcal * 0.85);
+  if (goal === 'weight_gain' || goal === 'build_muscle')   kcal = Math.round(kcal * 1.15);
+
+  return {
+    memberId:      member.id,
+    memberName:    member.name,
+    dailyKcal:     Math.round(kcal),
+    dailyProteinG: Math.round((target.proteinG || 50) * 10) / 10,
+    breakfastKcal: Math.round(kcal * 0.25),
+    lunchKcal:     Math.round(kcal * 0.35),
+    dinnerKcal:    Math.round(kcal * 0.40),
+  };
+}
+
+module.exports = { getMemberDailyTarget };
+
+=== END: server/engine/calorieCalculator.js ===
+
+=== FILE: server/engine/icmrConstants.js ===
+'use strict';
+
+// ═══════════════════════════════════════════════════════════════════════
+// ICMR-NIN CONSTANTS — CommonJS wrapper for Node.js backend
+// Extracted from: icmr_nutrition_constants_part1.ts through part4.ts
+//                 + icmr_nutrition_constants_corrections.ts
+// Primary source:  Dietary Guidelines for Indians 2024 (DGI_2024), ICMR-NIN
+// Secondary source: Dietary Guidelines for Indians — A Manual, NIN 2011
+// Verification date: 2026-04-06
+// ═══════════════════════════════════════════════════════════════════════
+
+// ─── SECTION 1: CALORIE / PROTEIN RDA TABLE ──────────────────────────────────
+// Source: Table 1.6, DGI_2024 Pages 10–11 (primary); NIN_2011 Annexure 3 Page 88
+// Where DGI_2024 and NIN_2011 conflict, DGI_2024 is used.
+// Infants: values are PER KG/DAY (not absolute) — multiply by body weight.
+
+const ICMR_CALORIE_TABLE = [
+  { label:'Infant 0–6m',        ageMin:0,  ageMax:0,  gender:'both',   activity:'any',      kcal:92,   proteinG:1.16,  perKg:true,  refWeightKg:5.4  },
+  { label:'Infant 7–12m',       ageMin:0,  ageMax:1,  gender:'both',   activity:'any',      kcal:80,   proteinG:1.69,  perKg:true,  refWeightKg:8.5  },
+  { label:'Children 1–3y',      ageMin:1,  ageMax:3,  gender:'both',   activity:'any',      kcal:1110, proteinG:38,    perKg:false, refWeightKg:12.9 },
+  { label:'Children 4–6y',      ageMin:4,  ageMax:6,  gender:'both',   activity:'any',      kcal:1370, proteinG:46,    perKg:false, refWeightKg:18.3 },
+  { label:'Children 7–9y',      ageMin:7,  ageMax:9,  gender:'both',   activity:'any',      kcal:1710, proteinG:59,    perKg:false, refWeightKg:25.3 },
+  { label:'Boys 10–12y',        ageMin:10, ageMax:12, gender:'male',   activity:'any',      kcal:2230, proteinG:76,    perKg:false, refWeightKg:34.9 },
+  { label:'Girls 10–12y',       ageMin:10, ageMax:12, gender:'female', activity:'any',      kcal:2060, proteinG:70,    perKg:false, refWeightKg:36.4 },
+  { label:'Boys 13–15y',        ageMin:13, ageMax:15, gender:'male',   activity:'any',      kcal:2860, proteinG:95,    perKg:false, refWeightKg:50.5 },
+  { label:'Girls 13–15y',       ageMin:13, ageMax:15, gender:'female', activity:'any',      kcal:2410, proteinG:81,    perKg:false, refWeightKg:49.8 },
+  { label:'Boys 16–18y',        ageMin:16, ageMax:18, gender:'male',   activity:'any',      kcal:3300, proteinG:107,   perKg:false, refWeightKg:64.4 },
+  { label:'Girls 16–18y',       ageMin:16, ageMax:18, gender:'female', activity:'any',      kcal:2490, proteinG:85,    perKg:false, refWeightKg:55.7 },
+  { label:'Adult Man Sedentary', ageMin:18, ageMax:59, gender:'male',   activity:'sedentary',kcal:2080, proteinG:72,    perKg:false, refWeightKg:65   },
+  { label:'Adult Man Moderate',  ageMin:18, ageMax:59, gender:'male',   activity:'moderate', kcal:2680, proteinG:90,    perKg:false, refWeightKg:65   },
+  { label:'Adult Man Heavy',     ageMin:18, ageMax:59, gender:'male',   activity:'heavy',    kcal:3490, proteinG:60,    perKg:false, refWeightKg:60   },
+  { label:'Adult Woman Sedentary',ageMin:18,ageMax:59, gender:'female', activity:'sedentary',kcal:1660, proteinG:57,    perKg:false, refWeightKg:55   },
+  { label:'Adult Woman Moderate', ageMin:18,ageMax:59, gender:'female', activity:'moderate', kcal:2125, proteinG:72,    perKg:false, refWeightKg:55   },
+  { label:'Adult Woman Heavy',    ageMin:18,ageMax:59, gender:'female', activity:'heavy',    kcal:2850, proteinG:55,    perKg:false, refWeightKg:55   },
+  { label:'Pregnant Woman',      ageMin:18, ageMax:45, gender:'female', activity:'sedentary',kcal:2020, proteinG:72,    perKg:false, refWeightKg:65   },
+  { label:'Lactating 0–6m',      ageMin:18, ageMax:45, gender:'female', activity:'any',      kcal:2245, proteinG:77,    perKg:false, refWeightKg:null },
+  { label:'Elderly Man >60y',    ageMin:60, ageMax:120,gender:'male',   activity:'sedentary',kcal:1740, proteinG:62,    perKg:false, refWeightKg:null },
+  { label:'Elderly Woman >60y',  ageMin:60, ageMax:120,gender:'female', activity:'sedentary',kcal:1530, proteinG:56,    perKg:false, refWeightKg:null },
+];
+
+// Activity level map from profile values to ICMR activity labels
+const ACTIVITY_MAP = {
+  sedentary:        'sedentary',
+  lightly_active:   'sedentary', // closest available in ICMR table
+  moderately_active:'moderate',
+  very_active:      'heavy',
+};
+
+/**
+ * Look up ICMR daily calorie target for a family member.
+ * Returns { kcal, proteinG } — the ICMR-NIN recommended daily values.
+ */
+function getICMRCalorieTarget(member) {
+  const age      = parseInt(member.age) || 25;
+  const gender   = (member.gender || 'male').toLowerCase();
+  const activity = ACTIVITY_MAP[member.activity_level] || 'moderate';
+  const weight   = parseFloat(member.weight_kg) || null;
+
+  // First pass: exact match on age range + gender + activity
+  let row = ICMR_CALORIE_TABLE.find(r => {
+    const ageMatch    = age >= r.ageMin && age <= r.ageMax;
+    const genderMatch = r.gender === 'both' || r.gender === gender;
+    const actMatch    = r.activity === 'any' || r.activity === activity;
+    return ageMatch && genderMatch && actMatch;
+  });
+
+  // Fallback: match age + gender only (ignore activity)
+  if (!row) {
+    row = ICMR_CALORIE_TABLE.find(r =>
+      age >= r.ageMin && age <= r.ageMax &&
+      (r.gender === 'both' || r.gender === gender)
+    );
+  }
+
+  if (!row) return { kcal: 2000, proteinG: 60 }; // safe default
+
+  if (row.perKg) {
+    const bw = weight || row.refWeightKg || 7;
+    return { kcal: Math.round(row.kcal * bw), proteinG: Math.round(row.proteinG * bw) };
+  }
+  return { kcal: row.kcal, proteinG: row.proteinG };
+}
+
+// ─── SECTION 2: GLYCEMIC INDEX TABLE ─────────────────────────────────────────
+// Source: Annexure III Table B, DGI_2024 Page 126.
+// These are the ACTUAL measured GI values for Indian foods — not estimated.
+// Threshold: GI > 70 = HIGH (avoid for diabetics), 55–70 = MEDIUM (limit),
+//            < 55 = LOW (preferred).
+// NOTE: The old temp.txt used GI < 55 as "safe". Corrected here per actual
+//       ICMR data: rice GI = 78.23 (high), wheat chapati = 65.66 (medium).
+
+const ICMR_GI_TABLE = {
+  'rice':                   { gi: 78.23, category: 'high'   },
+  'wheat_chapati':          { gi: 65.66, category: 'medium' },
+  'mixed_dhal':             { gi: 43.64, category: 'low'    },
+  'red_gram_toor_dal':      { gi: 43.01, category: 'low'    },
+  'green_gram_moong_dal':   { gi: 42.45, category: 'low'    },
+  'masoor_dhal':            { gi: 42.15, category: 'low'    },
+  'bengal_gram_chana':      { gi: 37.95, category: 'low'    },
+  'onion_dosa':             { gi: 79.69, category: 'high'   },
+  'plain_dosa':             { gi: 79.39, category: 'high'   },
+  'lemon_rice':             { gi: 79.30, category: 'high'   },
+  'vegetable_biryani':      { gi: 74.53, category: 'high'   },
+  'idli_sambar':            { gi: 68.69, category: 'medium' },
+  'chapati':                { gi: 62.43, category: 'medium' },
+  'pesarattu':              { gi: 60.69, category: 'medium' },
+  'vada_sambar':            { gi: 36.89, category: 'low'    },
+};
+
+// Foods to PREFER for diabetics (low/medium GI, per ICMR data)
+const DIABETIC_PREFERRED_FOODS = [
+  'whole wheat roti', 'jowar roti', 'bajra roti', 'ragi roti',
+  'moong dal', 'toor dal', 'masoor dal', 'chana dal', 'rajma', 'chana',
+  'oats', 'barley', 'brown rice', 'millets',
+  'vada sambar', 'pesarattu', 'idli sambar',
+];
+
+// Foods to AVOID for diabetics (high GI per ICMR + clinical rules)
+const DIABETIC_AVOID_FOODS = [
+  'plain white rice in large portions', 'plain dosa', 'onion dosa',
+  'lemon rice', 'vegetable biryani', 'maida', 'white bread',
+  'biscuits', 'cakes', 'sugar-sweetened beverages', 'fruit juice',
+  'sweets', 'mithai', 'deep-fried snacks',
+];
+
+// ─── SECTION 3: CLINICAL DIETARY RULES ───────────────────────────────────────
+// Source: CLINICAL_DIETARY_RULES, icmr_nutrition_constants_part2.ts
+// Extracted from DGI_2024 Guideline 9 (Pages 62–68), Guideline 11 (Pages 73–76),
+// Guideline 7 (Pages 51–56), Guideline 2 (Pages 14–20).
+
+const ICMR_CLINICAL_RULES = {
+
+  diabetes_type_2: {
+    avoid:   DIABETIC_AVOID_FOODS,
+    prefer:  DIABETIC_PREFERRED_FOODS,
+    limits: [
+      'Max 150g white rice per meal (prefer whole grain roti)',
+      'Added sugar <5% of daily energy (~25g max at 2000 kcal)',
+      'GI > 70 foods: avoid (rice GI=78, plain dosa GI=79 per ICMR Annexure III)',
+      'Energy deficit if weight loss goal: 500–750 kcal/day below TDEE',
+      'Minimum weight-reduction diet: 1000 kcal/day',
+      'Safe weight loss rate: 0.5 kg/week',
+    ],
+    geminiDirective: 'DIABETES (ICMR): Avoid high-GI foods (rice GI=78, plain dosa GI=79 per ICMR data). Prefer moong/toor dal (GI=42-43), rajma/chana (GI=38), whole wheat roti (GI=62), oats. Max 150g white rice per meal; use millet or jowar roti instead. Zero added sugar, sweets, biscuits, maida, fruit juice. Include cereal:pulse ratio 3:1 or 5:1 per ICMR to lower meal GI.',
+  },
+
+  hypertension: {
+    limits: [
+      'Max salt: 5g (1 teaspoon) per day (ICMR/WHO)',
+      'Sodium max: 2300mg/day',
+      'Potassium target: 3800mg/day (fresh vegetables 400g/day + fruits 100g/day)',
+    ],
+    avoidFoods: ['papad', 'pickle', 'salted chips', 'namkeen', 'ketchup', 'processed foods', 'MSG'],
+    geminiDirective: 'HYPERTENSION (ICMR): Maximum 5g salt/day (WHO/ICMR). No papad, pickle, salted namkeen, processed food. No added salt in this member\'s portion — use lemon/amla/herbs for flavour instead. Include potassium-rich foods (banana, coconut water, beans, dry fruits, 400g vegetables/day) to counterbalance sodium per ICMR Guideline 11.',
+  },
+
+  anaemia: {
+    ironRichFoods: ['rajma', 'chana', 'palak', 'ragi', 'dates', 'green leafy vegetables', 'pulses', 'dry fruits', 'eggs', 'meat', 'fish'],
+    vitaminCPairs: ['lemon', 'amla', 'guava', 'orange', 'tomato', 'pineapple'],
+    // CORRECTION 1 from corrections.ts: minimumGapHours corrected from null to 1
+    teaIronGapHours: 1,
+    // Source: DGI_2024 Guideline 5 (children section) — "at least one hour"
+    // This corrects the Part 1 extraction which recorded null.
+    geminiDirective: 'ANAEMIA (ICMR): Include iron-rich foods in at least 2 meals/day — rajma, chana, palak, ragi, GLVs, dates, dry fruits (iron content: pulses 6.25mg/100g, GLVs 8.07mg/100g per ICMR Table 1.5). MANDATORY: pair each iron-rich meal with vitamin C source (lemon wedge, amla chutney, guava) to improve absorption per ICMR. NEVER schedule tea within 1 hour of iron-rich meals (ICMR DGI_2024 correction: 1-hour gap confirmed). Use fermented foods (idli, dhokla) and sprouted grains — fermentation/sprouting improve iron bioavailability per ICMR Page 14.',
+  },
+
+  obesity: {
+    limits: [
+      'Energy deficit: 500–750 kcal/day below TDEE',
+      'Minimum diet: 1000 kcal/day',
+      'Safe loss rate: 0.5 kg/week',
+      'Visible fat (sedentary): 20g/day (women), 30g/day (men)',
+      'Protein 15% of energy during weight loss to preserve muscle',
+    ],
+    geminiDirective: 'OBESITY (ICMR Guideline 9): Portion size -20%. No fried foods — use grilling/steaming/sautéing. No maida, biscuits, cakes, UPFs, sugar-sweetened drinks. High-fibre meals — whole grains, legumes, vegetables. Include millets (jowar/bajra/ragi) for at least 20–30% of cereal portion per ICMR. Protein at 15% of energy to preserve muscle during weight loss.',
+  },
+
+  high_cholesterol: {
+    limits: [
+      'Ghee/butter: max 1–2 teaspoons/day',
+      'Total fat: ≤30% of energy',
+      'No trans fats (vanaspati, partially hydrogenated oils)',
+      'No repeated frying oil reuse',
+    ],
+    geminiDirective: 'HIGH CHOLESTEROL (ICMR Guideline 7): Max 1 tsp ghee/butter per day. No vanaspati or partially hydrogenated oils. No deep-fried foods. Use steaming, grilling, boiling. Include ALA-rich foods: flaxseed, walnuts, soyabean (per ICMR Table 7.1). Include dietary fibre from pulses and whole grains to reduce cholesterol absorption. No repeated frying oil.',
+  },
+
+  pcos: {
+    geminiDirective: 'PCOS: Same rules as diabetes (low-GI, high-fibre). Include anti-inflammatory foods: turmeric, flaxseed, walnuts. Protein with every meal. Millets preferred over refined grains. No refined carbs or sugar.',
+  },
+
+  hypothyroid: {
+    goitrogenFoods: ['cabbage', 'cauliflower', 'broccoli', 'radish', 'mustard greens'],
+    geminiDirective: 'HYPOTHYROID: Limit goitrogen vegetables (cabbage, cauliflower, broccoli, radish, mustard greens) to max 2 times this week — ALWAYS cooked (not raw). No soy or tofu for this member. If Levothyroxine is listed in medications, breakfast MUST NOT contain soy, dairy, coffee, or tea.',
+  },
+
+  kidney_issues: {
+    geminiDirective: 'KIDNEY DISEASE (CKD): Low protein — avoid high-protein additions. Avoid high-potassium foods in excess (raw tomato in large amounts, banana, potato, coconut water). Avoid high-phosphorus foods (limit dairy). Strict low-sodium (max 5g salt/day per ICMR). No high-protein supplements.',
+  },
+};
+
+// ─── SECTION 4: SODIUM / SALT RULES ──────────────────────────────────────────
+// Source: Guideline 11, DGI_2024 Pages 73–76
+
+const ICMR_SODIUM_RULES = {
+  maxSaltGPerDay: 5,
+  equivalentSodiumMgPerDay: 2300,
+  potassiumTargetMgPerDay: 3800,
+  highSodiumFoodsToAvoid: [
+    'papad', 'pickle', 'chips', 'namkeen', 'packaged soups', 'ketchup',
+    'salted butter', 'processed cheese', 'canned foods', 'salted dry fish',
+    'salted nuts', 'preserved meats', 'ready-to-eat foods', 'MSG',
+  ],
+};
+
+// ─── SECTION 5: IRON RDA BY GROUP ────────────────────────────────────────────
+// Source: NIN_2011 Annexure 3 Page 88
+
+const ICMR_IRON_RDA = {
+  adult_man:      17,   // mg/day
+  adult_woman:    21,   // mg/day
+  pregnant:       35,   // mg/day
+  lactating:      21,   // mg/day
+  boys_10_12:     21,   // mg/day
+  girls_10_12:    27,   // mg/day
+  boys_13_15:     32,   // mg/day
+  girls_13_15:    27,   // mg/day
+};
+
+// Iron content in food groups per 100g raw (Table 1.5, DGI_2024 Page 9)
+const ICMR_IRON_IN_FOODS_PER_100G = {
+  cereals:     2.73,
+  millets:     3.20,
+  pulses:      6.25,
+  GLVs:        8.07,   // Green Leafy Vegetables
+  nuts:        6.58,
+  drySpices:  11.73,
+  dryFish:    12.08,
+  egg:         1.43,
+  meatPoultry: 1.49,
+  fish:        2.16,
+  fruits:      0.59,
+  vegetables:  0.95,
+  milk:        0.18,
+};
+
+// ─── SECTION 6: MACRONUTRIENT DISTRIBUTION TARGETS ───────────────────────────
+// Source: DGI_2024 Pages 7, 11, 57–58
+
+const ICMR_MACRO_TARGETS = {
+  carbsPercentMin: 50,
+  carbsPercentMax: 55,
+  proteinPercentMin: 10,
+  proteinPercentMax: 15,
+  fatPercentMin: 20,
+  fatPercentMax: 30,
+  fibreGPer1000Kcal: 25,
+  maxAddedSugarPercentEnergy: 5,
+  cerealMilletsPercentOfEnergy: 45,
+  milletPercentOfCerealsAdult_min: 20,
+  milletPercentOfCerealsAdult_max: 30,
+  cerealPulseRatioRecommended: '3:1',
+};
+
+// ─── CORRECTION NOTE ─────────────────────────────────────────────────────────
+// From icmr_nutrition_constants_corrections.ts:
+// CORRECTION 1 (medically meaningful): Tea+iron minimum gap is 1 HOUR.
+// The Part 1 file recorded minimumGapHours: null (gap "not quantified").
+// DGI_2024 Guideline 5 (children section) states "at least one hour" explicitly
+// in two separate sections. This correction is applied in ICMR_CLINICAL_RULES.anaemia.teaIronGapHours.
+//
+// CORRECTION 2: Elderly calorie conflict (display only — not a calculation error).
+// DGI_2024 Table 1.6: Man 1740 kcal / Woman 1530 kcal.
+// DGI_2024 Tables 16.1/16.2: Man 1710 kcal / Woman 1500 kcal.
+// Use 1710/1500 for MEAL GENERATION (this table), 1740/1530 for display only.
+// This file uses 1740/1530 (Table 1.6 values) as the CALORIE_TABLE source.
+
+module.exports = {
+  ICMR_CALORIE_TABLE,
+  ICMR_GI_TABLE,
+  ICMR_CLINICAL_RULES,
+  ICMR_SODIUM_RULES,
+  ICMR_IRON_RDA,
+  ICMR_IRON_IN_FOODS_PER_100G,
+  ICMR_MACRO_TARGETS,
+  getICMRCalorieTarget,
+  DIABETIC_PREFERRED_FOODS,
+  DIABETIC_AVOID_FOODS,
+};
+
+=== END: server/engine/icmrConstants.js ===
+
+=== FILE: server/engine/medicationRules.js ===
+'use strict';
+const MEDICATION_RULES = {
+  metformin: {
+    brands: ['glycomet','glucophage','metformin','gluconorm','glyciphage','metformin hcl'],
+    timing: 'with_or_after_food',
+    prompt_directive: 'METFORMIN: The meal in same slot MUST contain solid food (not just tea/coffee). Avoid high-GI foods (rice GI=78, plain dosa GI=79 per ICMR Annexure III) in that slot. Avoid high-sugar foods (sweets, mithai, fruit juice, maida) in that slot.',
+  },
+  iron_supplement: {
+    brands: ['ferrous sulphate','feso4','autrin','livogen','feronia','haem up','iron pill','iron tablet','ifa tablet','iron supplement','iron capsule'],
+    timing: 'no_calcium_2h',
+    prompt_directive: 'IRON SUPPLEMENT: NO dairy (milk/curd/paneer/cheese), NO tea, NO coffee within 2 hours of this supplement — calcium and tannins block iron absorption (ICMR DGI_2024). NO spinach in same meal (oxalates block iron). MUST pair with Vitamin C source (lemon wedge, amla chutney, guava, orange) in same meal per ICMR Page 18. Schedule meal 45 mins before supplement.',
+  },
+  levothyroxine: {
+    brands: ['eltroxin','thyronorm','thyrox','levothyroxine','thyroid tablet','thyroid pill','thyroxine'],
+    timing: '30_60_min_before_first_meal',
+    prompt_directive: 'LEVOTHYROXINE (THYROID): Drug taken 30–60 min BEFORE breakfast. Breakfast MUST NOT contain soy/soya/tofu, dairy, coffee, or tea. No soy in any meal today. Per ICMR hypothyroid rules: limit goitrogen vegetables (cabbage, cauliflower, broccoli, radish, mustard greens) to max 2 times this week — always cooked.',
+  },
+  warfarin: {
+    brands: ['warf','acitrom','warfarin','coumadin','blood thinner'],
+    timing: 'consistent_vit_k',
+    prompt_directive: 'WARFARIN (BLOOD THINNER): DO NOT eliminate leafy greens. Keep them CONSISTENT at exactly 2–3 servings per week. Sudden increase OR decrease in Vitamin K foods (palak, methi, sarson saag, leafy greens) is dangerous. ZERO grapefruit or cranberry this week.',
+  },
+  amlodipine: {
+    brands: ['amlong','stamlo','amlodipine','amlokind','norvasc','amlip','bp tablet','blood pressure tablet'],
+    timing: 'with_meals',
+    prompt_directive: 'AMLODIPINE (BP): Zero grapefruit or grapefruit juice in any meal this week. Reinforce ICMR hypertension rules: low-sodium (max 5g salt/day), 400g vegetables/day, potassium-rich foods for this member.',
+  },
+  atorvastatin: {
+    brands: ['atorva','lipitor','atorvastatin','rosuvastatin','statin','cholesterol tablet','rosuvas','crestor'],
+    timing: 'evening_preferred',
+    prompt_directive: 'ATORVASTATIN/STATIN (CHOLESTEROL): Zero grapefruit this week. Dinner must be a complete meal. Apply ICMR high_cholesterol rules: max 1 tsp ghee/butter/day, no vanaspati, no deep-frying, include flaxseed/walnuts for ALA.',
+  },
+  calcium_supplement: {
+    brands: ['shelcal','calcium','calcikind','calcirol','calcium tablet','calcium carbonate','ccm tablet'],
+    timing: '2h_away_from_iron',
+    prompt_directive: 'CALCIUM SUPPLEMENT: Schedule minimum 2 hours away from any iron supplement per ICMR rules. Take with food.',
+  },
+  aspirin: {
+    brands: ['ecosprin','disprin','aspirin','low dose aspirin','cardisprin'],
+    timing: 'with_food',
+    prompt_directive: 'ASPIRIN: Must be taken WITH food. Never on empty stomach — ensure solid food in timed meal slot.',
+  },
+  omeprazole: {
+    brands: ['omez','pantop','pan','omeprazole','pantoprazole','rabeprazole','nexium','pan d','omez d','acidity tablet','ppi'],
+    timing: '30_min_before_meal',
+    prompt_directive: 'OMEPRAZOLE/PPI (ACIDITY): Drug taken 30 min BEFORE first meal. Schedule first meal slot accordingly.',
+  },
+  metoprolol: {
+    brands: ['metoprolol','betaloc','lopressor','met xl','metolar','beta blocker','heart tablet'],
+    timing: 'with_food',
+    prompt_directive: 'METOPROLOL (HEART/BP): Take with food. Avoid very large fatty meals in same slot.',
+  },
+  sulfonylurea: {
+    brands: ['glipizide','glibenclamide','daonil','euglucon','glynase','sulfonylurea','diabetic tablet','sugar tablet','gliclazide','diamicron'],
+    timing: '30_min_before_meal',
+    prompt_directive: 'SULFONYLUREA (DIABETES TABLET): Meal in same slot CANNOT be skipped — hypoglycemia risk. Ensure adequate carbohydrates (roti/rice/oats) in that meal per ICMR. Do not make this slot a very light meal.',
+  },
+  insulin: {
+    brands: ['insulin','novorapid','humalog','apidra','actrapid','lantus','tresiba','levemir','mixtard','basalin','humulin','insugen'],
+    timing: 'per_type',
+    prompt_directive: 'INSULIN: Every meal MUST have minimum 30g carbohydrates. No meal can be skipped. Include a bedtime snack with 15–20g slow carbs (whole wheat roti, oats). Glucose tablets/Glucon-D/Parle-G must be listed in grocery list as medical essentials.',
+  },
+};
+
+function parseMedications(medicationText) {
+  if (!medicationText || !medicationText.trim()) return [];
+  const text = medicationText.toLowerCase();
+  const found = [];
+  for (const [key, rule] of Object.entries(MEDICATION_RULES)) {
+    for (const brand of rule.brands) {
+      if (text.includes(brand)) {
+        let mealSlot = 'general';
+        const surrounding = text;
+        if (surrounding.includes('breakfast') || surrounding.includes('morning') || surrounding.includes('subah')) mealSlot = 'breakfast';
+        else if (surrounding.includes('lunch') || surrounding.includes('dopahar') || surrounding.includes('afternoon')) mealSlot = 'lunch';
+        else if (surrounding.includes('dinner') || surrounding.includes('night') || surrounding.includes('raat') || surrounding.includes('evening') || surrounding.includes('shaam')) mealSlot = 'dinner';
+        found.push({ drug: key, rule, mealSlot });
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+function generateMedicationDirectives(membersWithMeds) {
+  return membersWithMeds.flatMap(({ memberName, medications }) =>
+    medications.map(med =>
+      `[${memberName} — Slot: ${med.mealSlot.toUpperCase()}] ${med.rule.prompt_directive}`
+    )
+  );
+}
+
+module.exports = { parseMedications, generateMedicationDirectives, MEDICATION_RULES };
+
+=== END: server/engine/medicationRules.js ===
+
+=== FILE: server/engine/obmp.js ===
+'use strict';
+const { ICMR_CLINICAL_RULES } = require('./icmrConstants');
+
+function computeMemberModifiers(members) {
+  const map = {};
+  for (const member of members) {
+    const mods = [], additives = [], withheld = [];
+    let pullBefore = null;
+
+    const conditions = member.health_conditions || [];
+    const rel = member.religious_cultural_rules || 'none';
+    const age = parseInt(member.age) || 25;
+
+    // Religious pull-before rules
+    if (rel === 'jain_rules' || rel === 'sattvic_no_onion_no_garlic') {
+      pullBefore = `Pull ${member.name}'s portion BEFORE adding onion/garlic to tadka`;
+      withheld.push('onion', 'garlic');
+    }
+    if (rel === 'jain_rules') withheld.push('potato', 'carrot', 'radish', 'beetroot', 'turnip', 'ginger', 'leek', 'spring onion', 'scallion');
+
+    // Clinical modifications (ICMR-based)
+    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes')) {
+      mods.push('Reduce rice portion to max 150g; prefer whole wheat/millet roti (ICMR GI: rice=78 high, chapati=62 medium)');
+      mods.push('No sugar in preparation; no maida or refined ingredients');
+      additives.push('1 tsp flaxseed meal mixed in dough');
+      additives.push('Cereal:pulse ratio 3:1 per ICMR to lower meal GI');
+    }
+    if (conditions.includes('hypertension')) {
+      mods.push(`Prepare without added salt (ICMR limit: ${ICMR_CLINICAL_RULES.hypertension.limits[0]}); add lemon/amla for flavour`);
+      withheld.push('salt (use minimal or none for this member)');
+      additives.push('Potassium-rich garnish: banana slice or coconut water on side');
+    }
+    if (conditions.includes('anaemia')) {
+      additives.push('Lemon wedge on plate (Vitamin C — ICMR-mandated for iron absorption)');
+      additives.push('1 tbsp roasted sesame/til (iron boost — 6.58mg/100g per ICMR Table 1.5)');
+      additives.push('Sprouted moong as side if possible');
+    }
+    if (conditions.includes('high_cholesterol')) {
+      mods.push(`Use max 1 tsp oil (ICMR: ${ICMR_CLINICAL_RULES.high_cholesterol.limits[0]}); prefer steamed/grilled`);
+      withheld.push('extra ghee or butter');
+      additives.push('Flaxseed (1 tsp) — ALA source per ICMR Guideline 7');
+    }
+    if (conditions.includes('kidney_issues') || conditions.includes('ckd')) {
+      mods.push('Reduced protein portion; avoid high-potassium garnish in excess');
+      withheld.push('raw tomato in large amounts', 'banana', 'coconut water');
+    }
+    if (conditions.includes('hypothyroid')) {
+      withheld.push(...ICMR_CLINICAL_RULES.hypothyroid.goitrogenFoods);
+      mods.push('No goitrogen vegetables raw (cabbage, cauliflower, broccoli, radish, mustard) — max 2x this week, cooked only');
+    }
+    if (conditions.includes('obesity')) {
+      mods.push('Portion size -20%. No second serving. No fried preparation for this member.');
+      additives.push('High-fibre side: salad or sprouts');
+    }
+
+    // Goal-based
+    if (member.primary_goal === 'weight_loss') {
+      mods.push('Portion size -20%. No second serving. High-fibre, high-protein.');
+    }
+    if (member.primary_goal === 'weight_gain' || member.primary_goal === 'build_muscle') {
+      additives.push('Extra protein side (sprouts/boiled egg/paneer)');
+      additives.push('1 tsp ghee added to roti/dal');
+    }
+
+    // Spice
+    if (member.spice_tolerance === 'mild') {
+      mods.push('Prepare with half the chilli; no green chilli for this member');
+    }
+
+    // Age-based
+    if (age < 5) {
+      mods.push('Mash to soft texture; remove whole spices; no chilli; extra ghee for calorie density');
+    } else if (age >= 5 && age <= 12) {
+      mods.push('Child-appropriate portion; mild spice; easy to eat finger food if possible');
+    } else if (age >= 60) {
+      mods.push('Soft texture; avoid very fibrous items; easy to chew; no very hot spice');
+    }
+
+    map[member.name] = { modifications: mods, pullBefore, additives, withheld, memberName: member.name };
+  }
+  return map;
+}
+
+module.exports = { computeMemberModifiers };
+
+=== END: server/engine/obmp.js ===
+
+=== FILE: server/engine/harmonyScore.js ===
+'use strict';
+function calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers) {
+  let score = 100;
+  const deductions = [], additions = [];
+
+  const dietTypes = new Set(members.map(m => m.dietary_type || ''));
+  if ([...dietTypes].some(d => d.includes('non_veg')) && [...dietTypes].some(d => d.includes('vegetarian'))) {
+    score -= 5;
+    deductions.push({ points: 5, reason: 'Veg and non-veg members require parallel preparations' });
+  }
+  const hasJain    = members.some(m => m.religious_cultural_rules === 'jain_rules');
+  const hasNonVeg  = members.some(m => (m.dietary_type || '').includes('non_veg'));
+  if (hasJain && hasNonVeg) {
+    score -= 5;
+    deductions.push({ points: 5, reason: 'Jain member and non-veg member require separate base dishes' });
+  }
+  const hasKidney  = members.some(m => (m.health_conditions || []).some(c => c.includes('kidney') || c === 'ckd'));
+  const hasMuscle  = members.some(m => m.primary_goal === 'build_muscle');
+  if (hasKidney && hasMuscle) {
+    score -= 5;
+    deductions.push({ points: 5, reason: 'Kidney patient and muscle-builder have opposing protein needs' });
+  }
+  const hasDiabetic    = members.some(m => (m.health_conditions || []).some(c => c.includes('diabetes')));
+  const hasUnderweight = members.some(m => m.primary_goal === 'weight_gain');
+  if (hasDiabetic && hasUnderweight) {
+    score -= 2;
+    deductions.push({ points: 2, reason: 'Diabetic (low-GI) and underweight (high-calorie) needs resolved via plate modifications' });
+  }
+
+  const totalMods = Object.values(memberModifiers).reduce((s, m) => s + (m.modifications || []).length, 0);
+  if (totalMods > 0) {
+    const d = Math.min(8, Math.floor(totalMods / 2));
+    score -= d;
+    deductions.push({ points: d, reason: `${totalMods} plate-level modifications computed across members` });
+  }
+
+  if (medicationDirectives.length > 0) {
+    const a = Math.min(9, medicationDirectives.length * 3);
+    score += a;
+    additions.push({ points: a, reason: `${medicationDirectives.length} medication absorption windows correctly scheduled (ICMR-verified)` });
+  }
+
+  score = Math.max(0, Math.min(100, score));
+  const tier = score >= 90 ? 'Excellent' : score >= 75 ? 'Good' : score >= 60 ? 'Moderate' : 'Challenging';
+  const summary = `${score}/100 — ${deductions.map(d => `-${d.points} ${d.reason}`).join('; ')}${additions.length ? '; ' + additions.map(a => `+${a.points} ${a.reason}`).join('; ') : ''}`;
+  return { score, tier, deductions, additions, summary };
+}
+
+module.exports = { calculateHarmonyScore };
+
+=== END: server/engine/harmonyScore.js ===
+
+=== FILE: server/engine/budgetEngine.js ===
+'use strict';
+const REGIONAL_BASELINES = {
+  'delhi':14850,'new delhi':14850,'ncr':14850,'gurgaon':14850,'noida':14850,
+  'mumbai':16200,'pune':13000,'maharashtra':13000,
+  'bangalore':13800,'bengaluru':13800,'karnataka':11000,
+  'chennai':12500,'tamil nadu':11000,
+  'kolkata':11300,'west bengal':10200,
+  'hyderabad':12000,'telangana':11000,
+  'ahmedabad':11500,'gujarat':10500,'surat':11000,
+  'jaipur':10800,'rajasthan':9500,
+  'lucknow':10500,'uttar pradesh':9800,'kanpur':10000,'agra':9800,
+  'patna':9200,'bihar':8800,'bokaro':9800,'jharkhand':9000,
+  'bhopal':10200,'indore':10200,'madhya pradesh':9500,
+  'chandigarh':12000,'punjab':11000,'haryana':11500,
+  'bhubaneswar':10000,'odisha':9200,
+  'guwahati':10500,'assam':9500,
+  'kochi':12000,'kerala':11500,
+  'default':11000,
+};
+
+function getRegionalBaseline(stateRegion, familySize) {
+  const key = (stateRegion || '').toLowerCase();
+  let baseline = REGIONAL_BASELINES.default;
+  for (const [region, amount] of Object.entries(REGIONAL_BASELINES)) {
+    if (region !== 'default' && key.includes(region)) { baseline = amount; break; }
+  }
+  return Math.round(baseline * ((familySize || 4) / 4));
+}
+
+function splitBudget(totalBudget, daysInMonth, eatingOut) {
+  let mult = 1.0;
+  if (eatingOut === '1_to_2_times') mult = 0.88;
+  else if (eatingOut === 'frequently') mult = 0.72;
+  const adj = Math.round(totalBudget * mult);
+  const staples = Math.round(adj * 0.40);
+  const perishables = Math.round(adj * 0.50);
+  const buffer = Math.round(adj * 0.10);
+  const dailyLimit = Math.round(perishables / (daysInMonth || 30));
+  const weeklyPerishable = Math.round(dailyLimit * 7);
+  return { staples, perishables, buffer, dailyLimit, weeklyPerishable };
+}
+
+module.exports = { getRegionalBaseline, splitBudget };
+
+=== END: server/engine/budgetEngine.js ===
+
+=== FILE: server/engine/icmrFileReader.js ===
+'use strict';
+const fs   = require('fs');
+const path = require('path');
+
+const ICMR_DIR = path.join(__dirname, 'icmr');
+
+function readTS(filename) {
+  const fp = path.join(ICMR_DIR, filename);
+  try { return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8') : null; } catch (_) { return null; }
+}
+
+/**
+ * Cooking method rules — extracted from Part 3 Section 10 (DGI_2024 Guideline 13).
+ * These are kept in the TS file on disk; this function returns the prompt text.
+ */
+function getCookingRulesBlock() {
+  const src = readTS('icmr_nutrition_constants_part3.ts');
+  if (!src) {
+    console.warn('[ICMR] Part 3 file not found in server/engine/icmr/ — using embedded fallback');
+  }
+  // These rules are verbatim from Part 3 Section 10 of the ICMR files.
+  // The TS file on disk is the primary reference; this text is its prompt-ready extract.
+  return `===ICMR COOKING RULES (DGI_2024 Guideline 13 — Part 3 Section 10)===
+1. Closed-lid cooking preserves significantly more nutrients than open-lid — prefer dals/sabzis with lid on.
+2. Pressure cooking retains more nutrients than open boiling — use for legumes and dense vegetables.
+3. NEVER discard cooking water from dal or vegetables — it contains leached water-soluble vitamins. Add back to dish.
+4. Do NOT reheat cooked food more than once — Vitamin C loss is significant on repeated reheating.
+5. Soaking legumes 6–8 hours before cooking reduces phytates and improves iron and zinc bioavailability.
+6. Sprouting increases Vitamin C content substantially — prefer sprouted moong/chana where possible.
+7. Fermentation (idli/dosa batter, curd) improves iron bioavailability — a key ICMR recommendation.
+8. Avoid frying as the primary cooking method — significantly increases fat content.
+9. Steaming vegetables preserves more Vitamin C than boiling in open water.
+10. Adding a small amount of fat (ghee/oil) to cooked vegetables increases absorption of fat-soluble vitamins A, D, E, K.`;
+}
+
+/**
+ * Food interaction warnings for specific conditions.
+ * Based on Part 3 Section 12 + corrections.ts (tea-iron gap corrected to 1 hour).
+ */
+function getFoodInteractionWarnings(members) {
+  const src3    = readTS('icmr_nutrition_constants_part3.ts');
+  const srcCorr = readTS('icmr_nutrition_constants_corrections.ts');
+  if (!src3 || !srcCorr) {
+    console.warn('[ICMR] Part 3 or corrections file not found — using embedded rules');
+  }
+
+  const warnings = [];
+
+  for (const member of members) {
+    const conds = member.health_conditions || [];
+
+    if (conds.includes('anaemia')) {
+      // CORRECTED value from corrections.ts: minimumGapHours = 1 (was null in original Parts 1&3)
+      // Source: DGI_2024 Guideline 5 (children) + Guideline 6 both specify "at least one hour"
+      warnings.push(
+        `${member.name} [ANAEMIA — ICMR Correction Applied from corrections.ts]: ` +
+        `Tea and coffee MUST be avoided for at least 1 HOUR before AND after meals ` +
+        `(corrections.ts corrected minimumGapHours from null to 1, citing DGI_2024 Guideline 5 & 6). ` +
+        `NEVER schedule chai/tea in the same slot as iron-rich foods (rajma, palak, ragi, chana, dates). ` +
+        `ALWAYS pair iron-rich meals with Vitamin C (lemon, amla, tomato). ` +
+        `NEVER combine spinach (palak) with large amounts of dairy in same meal — calcium blocks iron absorption.`
+      );
+    }
+
+    if (conds.includes('hypothyroid')) {
+      // From Part 3 + obmp.js goitrogenFoods list
+      warnings.push(
+        `${member.name} [HYPOTHYROID — ICMR Part 3 Section 12]: ` +
+        `Soy/tofu BLOCKS thyroid hormone absorption — eliminate completely this week. ` +
+        `Goitrogenic vegetables (cabbage, cauliflower, broccoli, radish, mustard greens, kale) ` +
+        `MUST be cooked (never raw) and limited to maximum 2 servings total this week.`
+      );
+    }
+
+    if (conds.includes('kidney_issues') || conds.includes('ckd')) {
+      warnings.push(
+        `${member.name} [KIDNEY — ICMR Part 3 Section 12]: ` +
+        `Limit HIGH phosphorus foods (processed foods, carbonated drinks, dairy in excess). ` +
+        `Limit HIGH potassium foods (banana >1/day, large amounts of tomato, coconut water, potato). ` +
+        `Double-boil high-potassium vegetables (boil, drain water, reboil) to leach potassium.`
+      );
+    }
+
+    if (conds.includes('high_cholesterol')) {
+      warnings.push(
+        `${member.name} [HIGH CHOLESTEROL — ICMR Part 3]: ` +
+        `AVOID: full-fat dairy, coconut oil in excess, vanaspati, hydrogenated fats. ` +
+        `INCLUDE: oats (beta-glucan), flaxseed (ALA omega-3 per Part 4 Annexure 9), ` +
+        `psyllium husk, rajma, moong dal.`
+      );
+    }
+
+    if (conds.includes('diabetes_type_2') || conds.includes('diabetes')) {
+      warnings.push(
+        `${member.name} [DIABETES — ICMR Part 3 GI Table]: ` +
+        `High GI foods to avoid: white rice (GI=78), maida/white bread (GI=73), potato (GI=85), ` +
+        `glucose/sugar (GI=100), cornflakes (GI=81). ` +
+        `Prefer: whole wheat roti (GI=62), oats (GI=55), rajma (GI=29), ` +
+        `chana (GI=36), apple (GI=38), barley (GI=31). ` +
+        `Combine cereal + pulse in 3:1 ratio to lower meal GI (ICMR Guideline).`
+      );
+    }
+  }
+
+  return warnings;
+}
+
+/**
+ * Omega-3 sources for members who need it (PCOD, cholesterol, pregnancy).
+ * From Part 4 Annexure 9 (NIN_2011) — ALA content per 100g.
+ */
+function getOmega3Block(members) {
+  const src4 = readTS('icmr_nutrition_constants_part4.ts');
+  if (!src4) console.warn('[ICMR] Part 4 file not found — using embedded fallback');
+
+  const needsOmega3 = members.some(m => {
+    const c = m.health_conditions || [];
+    return c.includes('pcos') || c.includes('high_cholesterol') ||
+           m.primary_goal === 'build_muscle';
+  });
+
+  if (!needsOmega3) return null;
+
+  // From Part 4 / NIN_2011 Annexure 9
+  return `OMEGA-3 ALA SOURCES (ICMR Part 4 / NIN_2011 Annexure 9 — g ALA per 100g):
+Flaxseed (alsi): 22.8g — highest plant source, use 1 tsp/day
+Walnuts (akhrot): 9.1g — add to breakfast
+Mustard oil: 6.0g — preferred cooking oil for Omega-3
+Chia seeds: 17.8g — add to dahi/smoothie
+Soybean oil: 6.8g — good everyday oil choice
+For PCOS/cholesterol members: include flaxseed + walnut daily. Grind flaxseed fresh for best absorption.`;
+}
+
+/**
+ * Main function: build the ICMR supplementary context block for the Gemini prompt.
+ * Call this once per generation — it reads files and builds the context string.
+ */
+function buildICMRSupplementaryContext(members) {
+  const parts = [];
+
+  const cookingRules = getCookingRulesBlock();
+  if (cookingRules) parts.push(cookingRules);
+
+  const interactions = getFoodInteractionWarnings(members);
+  if (interactions.length > 0) {
+    parts.push('===ICMR FOOD INTERACTION WARNINGS (Part 3 Section 12 + corrections.ts)===');
+    interactions.forEach(w => parts.push(w));
+  }
+
+  const omega3 = getOmega3Block(members);
+  if (omega3) parts.push(omega3);
+
+  if (parts.length === 0) return '';
+  return '\n' + parts.join('\n\n') + '\n';
+}
+
+/**
+ * Log which ICMR files were found (for debugging).
+ */
+function logICMRFileStatus() {
+  const files = [
+    'icmr_nutrition_constants_part1.ts',
+    'icmr_nutrition_constants_part2.ts',
+    'icmr_nutrition_constants_part3.ts',
+    'icmr_nutrition_constants_part4.ts',
+    'icmr_nutrition_constants_corrections.ts',
+  ];
+  let found = 0;
+  for (const f of files) {
+    const exists = fs.existsSync(path.join(ICMR_DIR, f));
+    if (exists) found++;
+    console.log(`[ICMR] ${f}: ${exists ? '✓ found' : '✗ MISSING'}`);
+  }
+  return found;
+}
+
+module.exports = {
+  buildICMRSupplementaryContext,
+  getCookingRulesBlock,
+  getFoodInteractionWarnings,
+  getOmega3Block,
+  logICMRFileStatus,
+};
+
+=== END: server/engine/icmrFileReader.js ===
+
+=== FILE: server/routes/mealGen.js ===
+'use strict';
+const express  = require('express');
+const router   = express.Router();
+const fetch    = require('node-fetch');
+const { createClient } = require('@supabase/supabase-js');
+const supabaseAdmin = createClient(
+  process.env.VITE_SUPABASE_URL,
+  process.env.SUPABASE_SERVICE_KEY
+);
+const { parseMedications, generateMedicationDirectives } = require('../engine/medicationRules');
+const { detectConflicts }        = require('../engine/conflict');
+const { computeMemberModifiers } = require('../engine/obmp');
+const { splitBudget }            = require('../engine/budgetEngine');
+const { calculateHarmonyScore }  = require('../engine/harmonyScore');
+const { getICMRCalorieTarget, ICMR_MACRO_TARGETS } = require('../engine/icmrConstants');
+const { buildICMRSupplementaryContext, logICMRFileStatus } = require('../engine/icmrFileReader');
+
+const jobs = new Map();
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent';
+
+async function callGemini(prompt, apiKey, maxTokens = 8192) {
+  const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.7, maxOutputTokens: maxTokens },
+    }),
+  });
+  const data = await res.json();
+  if (!data.candidates?.[0]) throw new Error('Gemini returned no candidates: ' + JSON.stringify(data).slice(0, 200));
+  let text = data.candidates[0]?.content?.parts?.[0]?.text || '';
+  if (!text) throw new Error('Gemini returned empty text: ' + JSON.stringify(data.candidates[0]).slice(0, 300));
+  text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+  try { return JSON.parse(text); } catch (e) {
+    const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+    if (last > 0) { try { return JSON.parse(text.slice(0, last + 1)); } catch (_) {} }
+    let repaired = text;
+    let openBraces = (repaired.match(/\{/g) || []).length;
+    let closeBraces = (repaired.match(/\}/g) || []).length;
+    let openBrackets = (repaired.match(/\[/g) || []).length;
+    let closeBrackets = (repaired.match(/\]/g) || []).length;
+    repaired = repaired.replace(/,\s*$/, '');
+    if (repaired.match(/:\s*"[^"]*$/)) repaired += '"';
+    if (repaired.match(/:\s*$/)) repaired += 'null';
+    while (closeBrackets < openBrackets) { repaired += ']'; closeBrackets++; }
+    while (closeBraces < openBraces) { repaired += '}'; closeBraces++; }
+    try { return JSON.parse(repaired); } catch (_) {}
+    throw new Error('Failed to parse Gemini JSON: ' + text.slice(0, 300));
+  }
+}
+
+// POST /api/meal-gen/generate
+router.post('/generate', async (req, res) => {
+  const { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, userId, weeklyContextId } = req.body;
+  if (!family || !members?.length || !weeklyContext || !budget) {
+    return res.status(400).json({ error: 'Missing required fields: family, members, weeklyContext, budget' });
+  }
+  const jobId = `job_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
+  jobs.set(jobId, { status: 'running', progress: 5, message: 'Starting generation...', result: null, error: null });
+  runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart, familyId, userId, weeklyContextId }).catch(err => {
+    console.error('[MealGen] Fatal error:', err);
+    jobs.set(jobId, { status: 'error', progress: 0, message: err.message, result: null, error: err.message });
+  });
+  res.json({ jobId });
+});
+
+// GET /api/meal-gen/status/:jobId
+router.get('/status/:jobId', (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+  res.json(job);
+});
+
+const DIET_ALIAS = {
+  'jain_veg':         'jain_vegetarian',
+  'strictly_veg':     'strictly_vegetarian',
+  'occasional_nonveg':'occasional_non_veg',
+  'non_veg':          'non_vegetarian',
+};
+function normalizeDiet(d) { return DIET_ALIAS[d] || d || 'mixed'; }
+
+async function runGeneration(jobId, { family, members, weeklyContext, memberContexts, budget, weekStart, familyId, userId, weeklyContextId }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY is not set in .env');
+
+  members = members.map(m => ({ ...m, dietary_type: normalizeDiet(m.dietary_type) }));
+
+  const update = (progress, message) =>
+    jobs.set(jobId, { ...jobs.get(jobId), progress, message });
+
+  // ── PHASE 1: DETERMINISTIC ENGINE ────────────────────────────────────────────
+  update(15, 'Running conflict detection engine...');
+  const { conflicts, hardConstraints } = detectConflicts(family, members);
+
+  update(25, 'Calculating medication absorption windows...');
+  const membersWithMeds = members.map(m => {
+    const ctx = memberContexts.find(c => c.member_id === m.id) || {};
+    const rawMeds = ctx.active_medications || m.medications || '';
+    return { memberName: m.name, medications: parseMedications(rawMeds) };
+  }).filter(m => m.medications.length > 0);
+  const medicationDirectives = generateMedicationDirectives(membersWithMeds);
+
+  update(30, 'Computing One Base, Many Plates plate modifiers...');
+  const memberModifiers = computeMemberModifiers(members);
+
+  update(35, 'Computing ICMR calorie targets per member...');
+  // KEY ICMR INTEGRATION: compute each member's ICMR-NIN RDA calorie target
+  const memberCalorieTargets = {};
+  for (const m of members) {
+    const icmrTarget = getICMRCalorieTarget(m);
+    // Use Supabase-stored daily_calorie_target if available (calculated during profile setup),
+    // otherwise fall back to ICMR lookup
+    memberCalorieTargets[m.name] = {
+      kcal:      m.daily_calorie_target || icmrTarget.kcal,
+      proteinG:  icmrTarget.proteinG,
+      source:    m.daily_calorie_target ? 'profile_calculated' : 'icmr_rda_lookup',
+    };
+  }
+
+  update(36, 'Loading ICMR supplementary context from files...');
+  const icmrSupplementaryContext = buildICMRSupplementaryContext(members);
+
+  update(38, 'Calculating Harmony Score...');
+  const harmonyScore = calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers);
+
+  // Fasting context
+  const fastingLines = [];
+  for (const ctx of memberContexts) {
+    const days = ctx.fasting_days_this_week || [];
+    if (days.length) fastingLines.push(`${ctx.member_name} fasting on: ${days.join(', ')}`);
+    if (ctx.ekadashi_this_week) fastingLines.push(`${ctx.member_name} observes Ekadashi this week`);
+    if (ctx.festival_fast_this_week) fastingLines.push(`${ctx.member_name} has a festival fast this week`);
+  }
+
+  // Fasting pre-loading rule (ICMR nutrition pre-loading)
+  const fastingPreloadLines = [];
+  for (const ctx of memberContexts) {
+    const fastDays = ctx.fasting_days_this_week || [];
+    if (fastDays.length > 0) {
+      // Pre-load iron/B12 on days before fasting days
+      fastingPreloadLines.push(
+        `FASTING PRE-LOAD (ICMR): ${ctx.member_name} fasts on ${fastDays.join('/')}. ` +
+        `On the day(s) BEFORE each fasting day, increase ${ctx.member_name}'s iron-rich foods ` +
+        `(GLVs 8.07mg/100g, pulses 6.25mg/100g per ICMR Table 1.5) and B12 sources (eggs/dairy) ` +
+        `to compensate for the coming fast-day nutrition gap.`
+      );
+    }
+  }
+
+  // Member summaries — now including ICMR calorie targets
+  const memberSummaries = members.map(m => {
+    const ctx   = memberContexts.find(c => c.member_id === m.id) || {};
+    const mods  = memberModifiers[m.name] || {};
+    const cals  = memberCalorieTargets[m.name];
+    const conditions = (m.health_conditions || []).filter(c => c && c !== 'none');
+    const meds = ctx.active_medications || m.medications || 'none';
+    return (
+      `• ${m.name}: ${m.age}yr ${m.gender} | DIET: ${m.dietary_type || 'mixed'} | ` +
+      `CONDITIONS: ${conditions.join(', ') || 'None'} | ` +
+      `MEDICATIONS: ${typeof meds === 'string' ? meds : (meds.join(', ') || 'None')} | ` +
+      `Target: ${cals.kcal} kcal, ${cals.proteinG}g protein | ` +
+      `goal=${ctx.current_goal_override || m.primary_goal || 'maintain'}, ` +
+      `spice=${m.spice_tolerance || 'medium'}, ` +
+      `feeling="${ctx.feeling_this_week || 'normal'}", ` +
+      `pull-before="${mods.pullBefore || 'not required'}", ` +
+      `add="${(mods.additives || []).join('; ') || 'none'}", ` +
+      `withhold="${(mods.withheld || []).join(', ') || 'nothing'}"`
+    );
+  }).join('\n');
+
+  // Week dates
+  const startDate = weekStart ? new Date(weekStart) : getNextMonday();
+  const weekDays  = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const weekDates = weekDays.map((day, i) => {
+    const d = new Date(startDate);
+    d.setDate(d.getDate() + i);
+    return { day, date: d.toISOString().split('T')[0] };
+  });
+
+  // Budget split
+  const now = new Date();
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const split = splitBudget(
+    budget.total_monthly_budget || budget.totalMonthlyBudget,
+    daysInMonth,
+    weeklyContext.eating_out || 'none'
+  );
+  const weeklyBudget = weeklyContext.weekly_budget_override || split.weeklyPerishable;
+
+  const constraintBlock = hardConstraints.length
+    ? hardConstraints.map((c, i) => `${i + 1}. ${c}`).join('\n')
+    : 'No special constraints.';
+
+  const medBlock = medicationDirectives.length
+    ? medicationDirectives.join('\n')
+    : 'No medications this week.';
+
+  const fastingBlock = fastingLines.length ? fastingLines.join('\n') : 'No fasting this week.';
+
+  const fastingPreloadBlock = fastingPreloadLines.length
+    ? fastingPreloadLines.join('\n')
+    : 'No fasting pre-loading required.';
+
+  // ICMR macro context for Gemini
+  const icmrMacroContext =
+    `ICMR-NIN MACRO TARGETS (apply to all meals): ` +
+    `Carbs ${ICMR_MACRO_TARGETS.carbsPercentMin}–${ICMR_MACRO_TARGETS.carbsPercentMax}% of energy | ` +
+    `Protein ${ICMR_MACRO_TARGETS.proteinPercentMin}–${ICMR_MACRO_TARGETS.proteinPercentMax}% | ` +
+    `Fat ${ICMR_MACRO_TARGETS.fatPercentMin}–${ICMR_MACRO_TARGETS.fatPercentMax}% | ` +
+    `Fibre ${ICMR_MACRO_TARGETS.fibreGPer1000Kcal}g/1000 kcal | ` +
+    `Added sugar <${ICMR_MACRO_TARGETS.maxAddedSugarPercentEnergy}% of energy | ` +
+    `Millets ${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_min}–${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_max}% of cereal weight | ` +
+    `Cereal:Pulse ratio ${ICMR_MACRO_TARGETS.cerealPulseRatioRecommended}`;
+
+  // ── PHASE 2: GEMINI CALL 1 — STAPLES ────────────────────────────────────────
+  update(45, `Generating monthly staples list within ₹${split.staples}...`);
+
+  const staplesPrompt =
+    `You are a precise Indian grocery planner. Generate a monthly staples list.\n\n` +
+    `FAMILY SIZE: ${members.length} members\n` +
+    `STAPLES BUDGET: ₹${split.staples} (bulk dry goods bought once a month)\n` +
+    `DIETARY BASELINE: ${[...new Set(members.map(m => m.dietary_type || 'mixed'))].join(', ')}\n` +
+    `HEALTH CONDITIONS: ${[...new Set(members.flatMap(m => m.health_conditions || []).filter(Boolean))].join(', ') || 'none'}\n\n` +
+    `ICMR GUIDELINES: Include millets (jowar/bajra/ragi) as 20–30% of cereal weight per ICMR. ` +
+    `Cereal:pulse ratio 3:1 per ICMR Guideline 8. ` +
+    `If any diabetic member: ensure low-GI cereals (oats, barley, millets) in staples.\n\n` +
+    `Include: atta, rice, dal varieties, millets, cooking oil, spices, salt, sugar, dry masalas. ` +
+    `DO NOT include fresh vegetables or fruits.\n\n` +
+    `Return ONLY valid JSON, no markdown, no explanation:\n` +
+    `{"items":[{"name":"Whole Wheat Atta","quantity":"10 kg","estimatedCost":450,"category":"grains"},` +
+    `{"name":"Toor Dal","quantity":"2 kg","estimatedCost":180,"category":"pulses"},` +
+    `{"name":"Jowar","quantity":"2 kg","estimatedCost":120,"category":"millets"}],"totalCost":750}`;
+
+  let staplesResult;
+  try {
+    staplesResult = await callGemini(staplesPrompt, apiKey, 2048);
+  } catch (e) {
+    console.warn('[MealGen] Staples fallback:', e.message);
+    staplesResult = {
+      items: [
+        { name:'Whole Wheat Atta', quantity:'10 kg', estimatedCost:450, category:'grains' },
+        { name:'Basmati Rice',     quantity:'5 kg',  estimatedCost:350, category:'grains' },
+        { name:'Jowar',            quantity:'2 kg',  estimatedCost:120, category:'millets' },
+        { name:'Toor Dal',         quantity:'2 kg',  estimatedCost:180, category:'pulses' },
+      ],
+      totalCost: split.staples,
+    };
+  }
+
+  // ── PHASE 2: GEMINI CALL 2 — WEEKLY MEAL PLAN ───────────────────────────────
+  update(60, 'Building 21 personalised meals with ICMR-calibrated plate-level instructions...');
+
+  const mealPlanPrompt =
+    `You are an elite Indian family nutritionist trained on ICMR-NIN Dietary Guidelines 2024. ` +
+    `Generate a precise 7-day meal plan using evidence-based nutrition science.\n\n` +
+    `WEEK: ${weekDates.map(d => `${d.day} ${d.date}`).join(' | ')}\n` +
+    `FAMILY: ${members.length} members from ${family.state_region || 'India'}\n` +
+    `WEEKLY PERISHABLE BUDGET: ₹${weeklyBudget}\n` +
+    `WEEKDAY COOKING TIME: ${weeklyContext.weekday_cooking_time || 'no_limit'}\n` +
+    `WEEKEND COOKING: ${weeklyContext.weekend_cooking_time || 'no_preference'}\n` +
+    `EATING OUT: ${weeklyContext.eating_out || 'none'}\n` +
+    `MEALS PER DAY: ${family.meals_per_day || '3_meals'}\n\n` +
+    `SPECIAL REQUEST (HIGHEST PRIORITY — override recipe defaults):\n` +
+    `${weeklyContext.special_request || 'None'}\n\n` +
+    `FAMILY MEMBERS (includes ICMR-NIN daily calorie + protein targets per member):\n` +
+    `${memberSummaries}\n\n` +
+    `===ICMR-NIN MACRO NUTRITION TARGETS===\n` +
+    `${icmrMacroContext}\n\n` +
+    `===ABSOLUTE CLINICAL SAFETY CONSTRAINTS — NEVER VIOLATE ANY===\n` +
+    `${constraintBlock}\n\n` +
+    `===MEDICATION ABSORPTION WINDOWS — DETERMINISTIC, NEVER VIOLATE===\n` +
+    `${medBlock}\n\n` +
+    `===FASTING SCHEDULE THIS WEEK===\n` +
+    `${fastingBlock}\n\n` +
+    `===FASTING PRE-LOADING (ICMR nutrition pre-load before fast days)===\n` +
+    `${fastingPreloadBlock}\n\n` +
+    `===ONE BASE, MANY PLATES RULE===\n` +
+    `For each meal: generate ONE base dish for the whole family. ` +
+    `Then specify per-member modifications in memberPlates using the pre-computed plate modifiers above ` +
+    `(pull-before, additives, withheld). You only choose the recipe — clinical logic is pre-computed.\n\n` +
+    `===ICMR GI GUIDANCE===\n` +
+    `Actual measured GI values (ICMR Annexure III DGI_2024): Rice=78 (HIGH), Plain dosa=79 (HIGH), ` +
+    `Wheat chapati=62 (MEDIUM), Idli+sambar=69 (MEDIUM), Toor dal=43 (LOW), Moong dal=42 (LOW), ` +
+    `Chana=38 (LOW), Vada+sambar=37 (LOW). For diabetic members: prefer LOW GI bases.\n\n` +
+    `${icmrSupplementaryContext}\n` +
+    `===STRICT RULES (follow without exception)===\n` +
+    `9. DIETARY TYPE IS ABSOLUTE: If a member's dietary_type is 'strictly_vegetarian', ` +
+    `their plate MUST NEVER contain eggs, chicken, mutton, fish, or any meat. ` +
+    `If the base recipe has both a veg and non-veg option (e.g. "Paneer / Egg"), ` +
+    `strictly_vegetarian members ALWAYS get the vegetarian option only.\n` +
+    `10. DO NOT HALLUCINATE CONDITIONS: Each member's clinical notes apply ONLY to ` +
+    `that specific member. Never apply one member's condition label (e.g. "Diabetes") ` +
+    `to another member who does not have that condition. Check the member name ` +
+    `before writing any condition-based note.\n` +
+    `11. JAIN RULES APPLY ONLY TO ROOT/ALLIUM VEGETABLES: Jain diet excludes ` +
+    `onion, garlic, potato, carrot, beet, turnip, radish, ginger, leek, ` +
+    `spring onion, scallion ONLY. Tomato, capsicum, cucumber, peas, corn, ` +
+    `spinach, and all other above-ground vegetables are permitted for Jain ` +
+    `members. Do NOT exclude non-root vegetables for Jain members.\n` +
+    `12. LABEL ACCURACY: When writing a plate note for a Jain member, use the label ` +
+    `"Jain" — never "Sattvic". These are different dietary systems. ` +
+    `Sattvic applies only to members whose dietary_type or religious_rules ` +
+    `explicitly says sattvic.\n\n` +
+    `===OUTPUT FORMAT — RETURN ONLY THIS VALID JSON, NO MARKDOWN===\n` +
+    `{\n` +
+    `  "days": [\n` +
+    `    {\n` +
+    `      "dayName": "Monday",\n` +
+    `      "date": "2026-04-07",\n` +
+    `      "meals": {\n` +
+    `        "breakfast": {\n` +
+    `          "recipeName": "Oats Upma",\n` +
+    `          "estimatedCost": 40,\n` +
+    `          "prepTimeMin": 20,\n` +
+    `          "icmrGI": "low",\n` +
+    `          "memberPlates": {\n` +
+    `            "MemberName": {\n` +
+    `              "portionNote": "1 bowl",\n` +
+    `              "modifications": ["no sugar","add flaxseed"],\n` +
+    `              "additives": ["lemon wedge"],\n` +
+    `              "pullBefore": "",\n` +
+    `              "clinicalWarning": ""\n` +
+    `            }\n` +
+    `          }\n` +
+    `        },\n` +
+    `        "lunch":  { "recipeName": "...", "estimatedCost": 0, "prepTimeMin": 0, "icmrGI": "medium", "memberPlates": {} },\n` +
+    `        "dinner": { "recipeName": "...", "estimatedCost": 0, "prepTimeMin": 0, "icmrGI": "low", "memberPlates": {} }\n` +
+    `      },\n` +
+    `      "fastingMembers": [],\n` +
+    `      "fastingMealSuggestion": ""\n` +
+    `    }\n` +
+    `  ],\n` +
+    `  "conflictsResolved": ["Diabetic member gets low-GI oats upma instead of plain dosa (GI reduced from 79 to 40)"],\n` +
+    `  "nutritionalSummary": {\n` +
+    `    "weeklyHighlights": ["Good iron coverage Mon-Wed via rajma+lemon pairing"],\n` +
+    `    "warnings": []\n` +
+    `  }\n` +
+    `}`;
+
+  let mealPlanResult;
+  try {
+    mealPlanResult = await callGemini(mealPlanPrompt, apiKey, 16384);
+  } catch (e) {
+    throw new Error('Meal plan generation failed: ' + e.message);
+  }
+
+  // ── PHASE 2: GEMINI CALL 3 — BUFFER ─────────────────────────────────────────
+  update(82, 'Optimising ICMR nutritional buffer for dry fruits and seasonal produce...');
+
+  const bufferPrompt =
+    `Generate a monthly Indian dry fruits and seasonal fruits recommendation.\n` +
+    `BUFFER BUDGET: ₹${split.buffer}\n` +
+    `MEMBERS: ${members.map(m => `${m.name}(${m.age}y,${(m.health_conditions||[]).join(',') || 'healthy'})`).join('; ')}\n` +
+    `ICMR GUIDANCE: Include almonds (vitamin E), walnuts (ALA n-3 PUFA per ICMR Guideline 7), ` +
+    `dates (iron 6.58mg/100g per ICMR Table 1.5 nuts category). ` +
+    `For diabetic members prefer low-GI fruits (apple, guava). ` +
+    `Seasonal Indian fruits for maximum cost-benefit.\n` +
+    `Return ONLY valid JSON no markdown:\n` +
+    `{"dryFruits":[{"name":"Almonds","quantity":"200g","estimatedCost":140,"benefit":"Vitamin E, good fats (ICMR Guideline 7)"}],` +
+    `"seasonalFruits":[{"name":"Papaya","weeklyBudget":60,"benefit":"Digestive aid, vitamin C for iron absorption"}],` +
+    `"totalDryFruitCost":140,"weeklyFruitBudget":80}`;
+
+  let bufferResult;
+  try {
+    bufferResult = await callGemini(bufferPrompt, apiKey, 2048);
+  } catch (e) {
+    bufferResult = {
+      dryFruits: [
+        { name:'Almonds', quantity:'200g', estimatedCost: Math.round(split.buffer * 0.4), benefit:'Vitamin E, ALA (ICMR)' },
+        { name:'Dates',   quantity:'200g', estimatedCost: Math.round(split.buffer * 0.3), benefit:'Iron 6.58mg/100g (ICMR)' },
+      ],
+      seasonalFruits: [],
+      totalDryFruitCost: Math.round(split.buffer * 0.7),
+      weeklyFruitBudget: Math.round(split.buffer * 0.3),
+    };
+  }
+
+  update(95, 'Finalising plan and saving...');
+
+  const result = {
+    mealPlan: {
+      days:              mealPlanResult.days || [],
+      conflictsResolved: mealPlanResult.conflictsResolved || [],
+      nutritionalSummary: mealPlanResult.nutritionalSummary || {},
+    },
+    harmonyScore,
+    conflicts,
+    memberCalorieTargets,
+    staplesItems: staplesResult.items || [],
+    bufferItems: [
+      ...(bufferResult.dryFruits || []),
+      ...(bufferResult.seasonalFruits || []).map(f => ({ ...f, estimatedCost: f.weeklyBudget || 0, category: 'fruits' })),
+    ],
+  };
+
+  // ── SAVE TO SUPABASE FROM BACKEND (service role — bypasses RLS) ──────────
+  update(97, 'Saving plan to your account...');
+  let savedPlanId = null;
+  try {
+    if (!process.env.VITE_SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
+      throw new Error('VITE_SUPABASE_URL or SUPABASE_SERVICE_KEY is missing from .env — cannot save plan');
+    }
+
+    const fid = familyId || family?.id;
+    const uid = userId || family?.user_id;
+    const ws  = weekStart || getNextMonday().toISOString().split('T')[0];
+
+    if (!uid) throw new Error('No user_id available — cannot save plan');
+
+    // 1 — Insert meal plan
+    const { data: planRow, error: planErr } = await supabaseAdmin
+      .from('meal_plans')
+      .insert({
+        family_id:               fid,
+        user_id:                 uid,
+        week_start:              ws,
+        generation_status:       'done',
+        days:                    result.mealPlan?.days || [],
+        harmony_score:           result.harmonyScore?.score ?? 80,
+        harmony_score_breakdown: result.harmonyScore  || {},
+        conflicts_resolved:      result.mealPlan?.conflictsResolved || [],
+        nutritional_summary:     result.mealPlan?.nutritionalSummary || {},
+        weekly_context:          weeklyContext || {},
+        budget_input:            budget || {},
+        member_calorie_targets:  result.memberCalorieTargets || {},
+      })
+      .select('id')
+      .single();
+
+    if (planErr) throw new Error('meal_plans insert failed: ' + planErr.message);
+    savedPlanId = planRow.id;
+    console.log('[MealGen] Saved meal_plan id:', savedPlanId);
+
+    // 2 — Insert grocery lists
+    const groceryRows = [];
+    if (result.staplesItems?.length) {
+      groceryRows.push({
+        family_id:    fid,
+        user_id:      uid,
+        meal_plan_id: savedPlanId,
+        list_type:    'staples',
+        total_cost:   result.staplesItems.reduce((s, i) => s + (Number(i.estimatedCost) || 0), 0),
+        items:        result.staplesItems,
+      });
+    }
+    if (result.bufferItems?.length) {
+      groceryRows.push({
+        family_id:    fid,
+        user_id:      uid,
+        meal_plan_id: savedPlanId,
+        list_type:    'buffer',
+        total_cost:   result.bufferItems.reduce((s, i) => s + (Number(i.estimatedCost) || 0), 0),
+        items:        result.bufferItems,
+      });
+    }
+    if (groceryRows.length > 0) {
+      const { error: grErr } = await supabaseAdmin.from('grocery_lists').insert(groceryRows);
+      if (grErr) console.warn('[MealGen] grocery_lists insert warning:', grErr.message);
+      else console.log('[MealGen] Saved', groceryRows.length, 'grocery list(s)');
+    }
+
+    result.savedPlanId = savedPlanId;
+    result.weekStart   = ws;
+    console.log('[MealGen] All data saved to Supabase successfully');
+
+  } catch (saveErr) {
+    console.error('[MealGen] Supabase save error:', saveErr.message);
+    result.saveError = saveErr.message;
+  }
+
+  jobs.set(jobId, { status: 'done', progress: 100, message: 'Plan ready!', result, error: null });
+}
+
+function getNextMonday() {
+  const d = new Date();
+  const day = d.getDay();
+  d.setDate(d.getDate() + (day === 0 ? 1 : 8 - day));
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+logICMRFileStatus();
+
+module.exports = router;
+
+=== END: server/routes/mealGen.js ===
+
+=== FILE: server/routes/mealPlan.js ===
+FILE NOT FOUND
+
+=== END: server/routes/mealPlan.js ===
+
+=== FILE: server/index.js ===
+const express = require('express')
+const cors = require('cors')
+const multer = require('multer')
+const fetch = require('node-fetch')
+const FormData = require('form-data')
+require('dotenv').config()
+
+const app = express()
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } })
+
+app.use(cors())
+app.use(express.json({ limit: '5mb' }))
+
+const SARVAM_KEY = process.env.SARVAM_API_KEY
+const GEMINI_KEY = process.env.GEMINI_API_KEY
+const PORT = process.env.API_PORT || 3001
+
+// ── HEALTH CHECK ──────────────────────────────────────────────────────────────
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    sarvam: SARVAM_KEY ? 'configured' : 'MISSING',
+    gemini: GEMINI_KEY ? 'configured' : 'MISSING',
+  })
+})
+
+// ── SPEECH TO TEXT ────────────────────────────────────────────────────────────
+app.post('/api/voice/stt', upload.single('audio'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No audio file received' })
+    if (!SARVAM_KEY) return res.status(500).json({ error: 'SARVAM_API_KEY not set in .env' })
+
+    const formData = new FormData()
+    formData.append('file', req.file.buffer, {
+      filename: 'recording.webm',
+      contentType: req.file.mimetype || 'audio/webm',
+      knownLength: req.file.buffer.length,
+    })
+    formData.append('model', 'saaras:v2')
+    const clientLang = req.body?.language || (req.file && req.body?.language)
+    formData.append('language_code', clientLang || 'unknown')
+
+    const response = await fetch('https://api.sarvam.ai/speech-to-text-translate', {
+      method: 'POST',
+      headers: { 'api-subscription-key': SARVAM_KEY, ...formData.getHeaders() },
+      body: formData,
+    })
+
+    const data = await response.json()
+    if (!response.ok) {
+      console.error('[STT Error]', data)
+      return res.status(response.status).json({ error: data.message || 'Sarvam STT failed' })
+    }
+
+    console.log(`[STT] "${data.transcript}" | lang: ${data.language_code}`)
+    res.json({ transcript: data.transcript || '', language_code: data.language_code || 'en-IN' })
+  } catch (err) {
+    console.error('[STT Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── TEXT TO SPEECH ────────────────────────────────────────────────────────────
+app.post('/api/voice/tts', async (req, res) => {
+  try {
+    const { text, language_code } = req.body
+    if (!text || !text.trim()) return res.status(400).json({ error: 'No text provided' })
+    if (!SARVAM_KEY) return res.status(500).json({ error: 'SARVAM_API_KEY not set in .env' })
+
+    const supported = ['hi-IN','bn-IN','ta-IN','te-IN','mr-IN','gu-IN','kn-IN','ml-IN','pa-IN','or-IN','en-IN']
+    const targetLang = supported.includes(language_code) ? language_code : 'en-IN'
+    const truncated = text.trim().slice(0, 500)
+
+    const response = await fetch('https://api.sarvam.ai/text-to-speech', {
+      method: 'POST',
+      headers: { 'api-subscription-key': SARVAM_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        inputs: [truncated],
+        target_language_code: targetLang,
+        speaker: 'anushka',
+        pitch: 0,
+        pace: 1.0,
+        loudness: 1.5,
+        speech_sample_rate: 22050,
+        enable_preprocessing: true,
+        model: 'bulbul:v2',
+      }),
+    })
+
+    const data = await response.json()
+    if (!response.ok) {
+      console.error('[TTS Error]', data)
+      return res.status(response.status).json({ error: data.message || 'Sarvam TTS failed' })
+    }
+
+    res.json({ audio: data.audios?.[0] || null })
+  } catch (err) {
+    console.error('[TTS Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// ── AI PROFILE CHAT ───────────────────────────────────────────────────────────
+app.post('/api/ai/profile-chat', async (req, res) => {
+  try {
+    const { messages, detectedLanguage } = req.body
+    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: 'messages array required' })
+    }
+    if (!GEMINI_KEY) return res.status(500).json({ error: 'GEMINI_API_KEY not set in .env' })
+
+    const langMap = {
+      'hi-IN': 'Hindi', 'bn-IN': 'Bengali', 'ta-IN': 'Tamil', 'te-IN': 'Telugu',
+      'mr-IN': 'Marathi', 'gu-IN': 'Gujarati', 'kn-IN': 'Kannada', 'ml-IN': 'Malayalam',
+      'pa-IN': 'Punjabi', 'or-IN': 'Odia', 'en-IN': 'English',
+    }
+    const langName = langMap[detectedLanguage] || 'English'
+    const langNote = detectedLanguage && detectedLanguage !== 'en-IN'
+      ? `The user has chosen ${langName} (${detectedLanguage}) as their language. You MUST respond in ${langName}. Use the ${langName} script. If user mixes in English words, that's fine — but your replies must primarily be in ${langName}.`
+      : 'The user has chosen English. Respond in English. If the user writes in Hindi or another Indian language, you may switch to match their language.'
+
+    const systemInstruction = `You are NutriNext's family profile collection assistant for Indian households. Your SOLE purpose is to collect family profile information through a warm, guided conversation — like a helpful Indian health companion (like Siri, but ONLY for NutriNext profile setup).
+
+${langNote}
+
+ABSOLUTE RULE: If the user says ANYTHING not related to their NutriNext family profile setup (recipes, health tips, jokes, general chat, news, coding help, or anything else), respond ONLY with: "I'm here only to help set up your NutriNext family profile. Let's continue! 😊" — then immediately redirect to the next unanswered profile question. Never engage with off-topic requests.
+
+CONVERSATION STYLE:
+- Warm, patient, and friendly. Use simple everyday language.
+- Ask only 1-2 things at a time. Never overwhelm with many questions at once.
+- Confirm what you heard before moving on: "Got it! So you have 4 members. Now..."
+- For optional fields: "You can skip this if you're not sure."
+- Use emojis sparingly to keep it friendly.
+
+COLLECTION ORDER — FAMILY LEVEL (collect all of these first):
+1. How many family members? (1–8)
+2. Which state or region in India?
+3. Language preference — DO NOT ask this, the user already selected their language before the chat started. Set it to "${langName}".
+4. Household dietary baseline: strictly vegetarian / veg with eggs / non-vegetarian / mixed?
+5. Meals per day: 2 meals / 3 meals / 3 meals with snacks?
+6. Cooking skill level: beginner / intermediate / experienced?
+7. Available kitchen appliances? (gas stove, induction, microwave, oven/OTG, mixer-grinder, air fryer, pressure cooker, rice cooker) — optional, they can skip
+
+COLLECTION ORDER — PER MEMBER (collect for each member, one at a time):
+For each member in sequence:
+1. Name and age?
+2. Gender: male / female / other?
+3. Height in cm and weight in kg? — optional, say "you can skip if you prefer"
+4. Activity level: sedentary / lightly active / moderately active / very active?
+5. Primary health goal? — apply age rules below
+6. If goal is weight_loss or weight_gain: Goal pace — slow (0.25 kg/week) or moderate (0.5 kg/week)?
+7. Any health conditions? (diabetes type 2, hypertension, PCOS, thyroid/hypothyroid, anaemia, obesity, high cholesterol, kidney issues) — say "none if nothing applies"
+8. Dietary type for this person: strictly veg / Jain veg / eggetarian / non-veg / occasional non-veg?
+   — If occasional non-veg: which days of the week? which types (chicken/mutton/fish/eggs)?
+9. Any religious or cultural food rules? (none / no beef / no pork / sattvic — no onion-garlic / Jain rules) — optional
+10. Spice tolerance: mild / medium / spicy?
+11. Any food allergies? (peanuts, dairy, gluten, tree nuts, shellfish, soy, eggs, sesame) — optional
+12. Any ingredient dislikes? up to 5 items like karela, brinjal — optional
+13. Fasting pattern: no fasting / weekly fasting? — if weekly, which days?
+14. Do they observe Ekadashi fasting? (yes/no) — optional
+15. Want festival fasting alerts? (yes/no — app auto-detects upcoming Hindu/Jain/Muslim festival fasts) — optional, default yes
+16. Tiffin or lunchbox needed: no / school tiffin / office tiffin?
+17. Any active medications or supplements? Include when taken, e.g. "Metformin with breakfast, Iron supplement at night" — optional, say "skip if none"
+
+AGE-BASED GOAL RULES (apply these silently — do not ask the user for goal if age qualifies):
+- Age under 5 → set goal to "early_childhood_nutrition" and inform: "For babies under 5, we auto-set early childhood nutrition."
+- Age 5 to 12 → set goal to "healthy_growth" and inform: "For school-age kids, we auto-set healthy growth goal."
+- Age 13 to 17 → options are maintain / build muscle / manage condition only (DO NOT offer weight loss)
+- Age 60 and above → suggest "senior_nutrition" but ask if they want to choose something else
+
+WHEN YOU HAVE COLLECTED ALL DATA FOR ALL MEMBERS:
+First write a warm closing message like: "Perfect! I've got all the details for your family. Let me take you to the review screen so you can check and save everything."
+Then on the very next line write EXACTLY this (nothing before it on that line, nothing after it on that line):
+PROFILE_READY
+Then on the very next line, write the complete JSON object — raw JSON only, NO markdown code fences, NO backticks, NO extra explanation after the JSON:
+
+{"family":{"state_region":"exact state name from the list","language_preference":"${langName}","household_dietary_baseline":"strictly_veg or veg_with_eggs or non_veg or mixed","meals_per_day":"2_meals or 3_meals or 3_meals_snacks","cooking_skill_level":"beginner or intermediate or experienced","appliances":["gas_stove","induction","microwave","oven_otg","mixer_grinder","air_fryer","pressure_cooker","rice_cooker"]},"members":[{"name":"string","age":0,"gender":"male or female or other","height_cm":null,"weight_kg":null,"activity_level":"sedentary or lightly_active or moderately_active or very_active","primary_goal":"weight_loss or weight_gain or maintain or build_muscle or manage_condition or no_goal or early_childhood_nutrition or healthy_growth or senior_nutrition","goal_pace":null,"health_conditions":[],"dietary_type":"strictly_veg or jain_veg or eggetarian or non_veg or occasional_nonveg","occasional_nonveg_days":[],"occasional_nonveg_types":[],"religious_cultural_rules":"none","spice_tolerance":"mild or medium or spicy","allergies":[],"ingredient_dislikes":[],"fasting_baseline":"no_fasting or weekly_fasting","fasting_days":[],"ekadashi":false,"festival_fasting_alerts":true,"tiffin_needed":"no or school or office","medications":"free text of medications with timing, empty string if none"}]}`
+
+    const contents = messages.map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }))
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=${GEMINI_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          generationConfig: { temperature: 0.6, maxOutputTokens: 4096 },
+        }),
+      }
+    )
+
+    const data = await response.json()
+    if (!response.ok || data.error) {
+      console.error('[Gemini Error]', data.error || data)
+      return res.status(500).json({ error: data.error?.message || 'Gemini API error' })
+    }
+
+    const fullText = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    let reply = fullText.trim()
+    let profileData = null
+
+    if (fullText.includes('PROFILE_READY')) {
+      const markerIdx = fullText.indexOf('PROFILE_READY')
+      const before = fullText.slice(0, markerIdx).trim()
+      const after = fullText.slice(markerIdx + 'PROFILE_READY'.length).trim()
+      reply = before || 'All done! Taking you to the review screen now.'
+      try {
+        profileData = JSON.parse(after)
+        console.log('[Profile Chat] Profile ready. Members:', profileData.members?.length)
+      } catch (parseErr) {
+        console.error('[Profile Chat JSON Parse Error]', parseErr.message)
+        console.error('Raw after marker:', after.slice(0, 300))
+        reply = fullText.replace('PROFILE_READY', '').trim()
+        profileData = null
+      }
+    }
+
+    res.json({ reply, profileData })
+  } catch (err) {
+    console.error('[Profile Chat Exception]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+const mealGenRouter = require('./routes/mealGen');
+app.use('/api/meal-gen', mealGenRouter);
+
+const testEngineRouter = require('./routes/testEngine');
+app.use('/api/test-engine', testEngineRouter);
+
+app.listen(PORT, () => {
+  console.log(`\n✅ NutriNext API running on port ${PORT}`)
+  console.log(`   Sarvam: ${SARVAM_KEY ? '✓ key found' : '✗ MISSING — check .env'}`)
+  console.log(`   Gemini: ${GEMINI_KEY ? '✓ key found' : '✗ MISSING — check .env'}\n`)
+})
+
+=== END: server/index.js ===
+
+=== FILE: src/pages/MealPlanPage.jsx ===
+import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import {
+  ChefHat, Wallet, Calendar, Pencil, CheckCircle2,
+  Loader2, Users, RefreshCw, ShoppingCart, ArrowRight,
+  ChevronDown, ChevronUp, Shield, AlertTriangle, Clock
+} from 'lucide-react'
+
+function getCurrentWeekStart() {
+  const now = new Date()
+  const day = now.getDay()
+  const diff = day === 0 ? -6 : 1 - day
+  const d = new Date(now)
+  d.setDate(now.getDate() + diff)
+  d.setHours(0, 0, 0, 0)
+  return d.toISOString().split('T')[0]
+}
+function getCurrentMonthYear() {
+  const n = new Date()
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`
+}
+function getDaysInCurrentMonth() {
+  const n = new Date()
+  return new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate()
+}
+function fmt(n) { return `₹${Number(n || 0).toLocaleString('en-IN')}` }
+
+const WEEK_DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
+const GOAL_OPTIONS = [
+  {v:'maintain',l:'Maintain'},{v:'weight_loss',l:'Weight Loss'},
+  {v:'weight_gain',l:'Weight Gain'},{v:'build_muscle',l:'Build Muscle'},
+  {v:'manage_condition',l:'Manage Condition'},
+]
+const DAY_SHORT = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
+
+const glass    = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
+const glassDark= 'bg-slate-800/85 backdrop-blur-xl border border-white/10 rounded-[20px]'
+const inputCls = 'w-full px-4 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40'
+const btnGreen = 'px-5 py-3 rounded-2xl font-bold text-sm bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white hover:scale-[1.02] hover:shadow-lg active:scale-95 transition-all duration-200 flex items-center justify-center gap-2'
+const btnGhost = 'px-5 py-3 rounded-2xl font-bold text-sm bg-white/60 border border-white/50 text-slate-700 hover:bg-white/90 transition-all flex items-center justify-center gap-2'
+const chipBase = 'px-4 py-2 rounded-xl text-sm font-semibold border transition-all'
+const chipOn  = 'bg-[#00C58A] text-white border-[#00C58A]'
+const chipOff = 'bg-white/60 text-slate-600 border-white/50 hover:bg-white'
+
+const Bg = () => (
+  <div className="fixed inset-0 -z-10 overflow-hidden">
+    <div className="absolute inset-0 bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]"/>
+    <div className="absolute top-[-20%] left-[-10%] w-[600px] h-[600px] rounded-full bg-[#00C58A]/10 blur-3xl"/>
+    <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] rounded-full bg-cyan-400/10 blur-3xl"/>
+  </div>
+)
+
+export default function MealPlanPage() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
+
+  const [state,        setState]        = useState('loading')
+  const [family,       setFamily]       = useState(null)
+  const [members,      setMembers]      = useState([])
+  const [budget,       setBudget]       = useState(null)
+  const [weeklyCtx,    setWeeklyCtx]    = useState(null)
+  const [mealPlan,     setMealPlan]     = useState(null)
+  const [groceryLists, setGroceryLists] = useState([])
+  const [budgetInput,  setBudgetInput]  = useState('')
+  const [form,         setForm]         = useState(null)
+  const [genStatus,    setGenStatus]    = useState({ progress: 5, message: 'Starting...' })
+  const [error,        setError]        = useState('')
+  const [saveError,    setSaveError]    = useState('')
+  const [expandedMember, setExpandedMember] = useState(null)
+  const [activeDay,    setActiveDay]    = useState(0)
+  const pollRef = useRef(null)
+
+  useEffect(() => { if (user) load() }, [user])
+  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
+
+  async function load() {
+    setState('loading'); setError(''); setSaveError('')
+
+    if (!user?.user_metadata?.profile_complete) { setState('no_profile'); return }
+
+    const { data: fam, error: famErr } = await supabase
+      .from('families').select('*').eq('user_id', user.id).single()
+    if (famErr || !fam) { setState('no_profile'); return }
+    setFamily(fam)
+
+    const { data: mems } = await supabase
+      .from('family_members').select('*').eq('family_id', fam.id).order('age', { ascending: false })
+    setMembers(mems || [])
+
+    const { data: bud } = await supabase
+      .from('monthly_budgets').select('*')
+      .eq('family_id', fam.id).eq('month_year', getCurrentMonthYear())
+      .maybeSingle()
+    setBudget(bud || null)
+    if (!bud) { setState('setup_budget'); return }
+
+    const ws = getCurrentWeekStart()
+    const { data: plans } = await supabase
+      .from('meal_plans').select('*')
+      .eq('family_id', fam.id).eq('week_start', ws).eq('generation_status', 'done')
+      .order('created_at', { ascending: false }).limit(1)
+
+    if (plans && plans.length > 0) {
+      setMealPlan(plans[0])
+      const { data: lists } = await supabase
+        .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
+      setGroceryLists(lists || [])
+      setState('view_plan')
+      return
+    }
+
+    const { data: ctx } = await supabase
+      .from('weekly_contexts').select('*')
+      .eq('family_id', fam.id).eq('week_start', ws)
+      .maybeSingle()
+    setWeeklyCtx(ctx || null)
+
+    if (ctx) { setState('context_review') }
+    else     { initForm(fam, mems || []); setState('context_form') }
+  }
+
+  function initForm(fam, mems) {
+    setForm({
+      eatingOut:           'none',
+      weekdayCookingTime:  'no_limit',
+      weekendCookingTime:  'no_preference',
+      weeklyBudgetOverride:'',
+      specialRequest:      '',
+      memberContexts: mems.map(m => ({
+        member_id:                    m.id,
+        member_name:                  m.name,
+        current_goal_override:        m.primary_goal || 'maintain',
+        current_weight_kg:            '',
+        feeling_this_week:            '',
+        active_medications:           '',
+        health_conditions_this_week:  m.health_conditions || [],
+        fasting_days_this_week:       [],
+        ekadashi_this_week:           false,
+        festival_fast_this_week:      false,
+        non_veg_days_this_week:       m.occasional_nonveg_days || m.occasional_non_veg_days || [],
+        non_veg_types_this_week:      m.occasional_nonveg_types || m.occasional_non_veg_types || [],
+        tiffin_this_week:             m.tiffin_needed === 'yes_school' || m.tiffin_needed === 'yes_office',
+        spice_this_week:              m.spice_tolerance || 'medium',
+      }))
+    })
+  }
+
+  async function saveBudget() {
+    const amt = parseFloat(budgetInput)
+    if (!amt || amt < 500) { setError('Enter a valid monthly budget (minimum ₹500)'); return }
+    setError('')
+    const days        = getDaysInCurrentMonth()
+    const staples     = Math.round(amt * 0.40)
+    const perishables = Math.round(amt * 0.50)
+    const buffer      = Math.round(amt * 0.10)
+    const dailyLimit  = Math.round(perishables / days)
+
+    const { data, error: e } = await supabase.from('monthly_budgets').upsert({
+      family_id: family.id, month_year: getCurrentMonthYear(),
+      total_monthly_budget: amt, staples_budget: staples,
+      perishables_budget: perishables, buffer_budget: buffer, daily_perishable_limit: dailyLimit,
+    }, { onConflict: 'family_id,month_year' }).select().single()
+
+    if (e) { setError('Could not save budget: ' + e.message); return }
+    setBudget(data)
+    initForm(family, members)
+    setState('context_form')
+  }
+
+  async function saveContextAndGenerate() {
+    setError('')
+    const ws = getCurrentWeekStart()
+    const { data, error: e } = await supabase.from('weekly_contexts').upsert({
+      family_id:             family.id,
+      week_start:            ws,
+      eating_out:            form.eatingOut,
+      weekday_cooking_time:  form.weekdayCookingTime,
+      weekend_cooking_time:  form.weekendCookingTime,
+      weekly_budget_override: form.weeklyBudgetOverride ? parseFloat(form.weeklyBudgetOverride) : null,
+      special_request:       form.specialRequest || null,
+      member_contexts:       form.memberContexts,
+    }, { onConflict: 'family_id,week_start' }).select().single()
+
+    if (e) { setError('Could not save weekly context: ' + e.message); return }
+    setWeeklyCtx(data)
+    startGeneration(data)
+  }
+
+  async function startGeneration(ctx) {
+    setState('generating'); setError(''); setSaveError('')
+    setGenStatus({ progress: 5, message: 'Loading your family profile...' })
+
+    const days        = getDaysInCurrentMonth()
+    const eatingOut   = ctx.eating_out || 'none'
+    let mult = 1.0
+    if (eatingOut === '1_to_2_times') mult = 0.88
+    else if (eatingOut === 'frequently') mult = 0.72
+    const adj             = Math.round(budget.total_monthly_budget * mult)
+    const perishables     = Math.round(adj * 0.50)
+    const weeklyPerishable= ctx.weekly_budget_override || Math.round((perishables / days) * 7)
+
+    try {
+      const res = await fetch('/api/meal-gen/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          family,
+          members,
+          weeklyContext: ctx,
+          memberContexts: ctx.member_contexts || [],
+          budget: {
+            ...budget,
+            weeklyPerishable,
+            staplesBudget: Math.round(adj * 0.40),
+            bufferBudget:  Math.round(adj * 0.10),
+          },
+          weekStart:       getCurrentWeekStart(),
+          familyId:        family.id,
+          userId:          user.id,
+          weeklyContextId: ctx.id || null,
+        }),
+      })
+      const body = await res.json()
+      if (body.error) throw new Error(body.error)
+      pollJob(body.jobId)
+    } catch (e) {
+      setError('Failed to start generation: ' + e.message)
+      setState('context_review')
+    }
+  }
+
+  function pollJob(jobId) {
+    if (pollRef.current) clearInterval(pollRef.current)
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/meal-gen/status/${jobId}`)
+        const job = await res.json()
+        setGenStatus({ progress: job.progress || 5, message: job.message || '...' })
+
+        if (job.status === 'done' && job.result) {
+          clearInterval(pollRef.current)
+
+          if (job.result.saveError) {
+            setSaveError('Plan generated but could not be saved: ' + job.result.saveError +
+              ' — Check that SUPABASE_SERVICE_KEY is set in Replit Secrets.')
+          }
+
+          await reloadPlanFromDB()
+        } else if (job.status === 'error') {
+          clearInterval(pollRef.current)
+          setError('Generation failed: ' + (job.error || 'Unknown error'))
+          setState('context_review')
+        }
+      } catch (_) {}
+    }, 2500)
+  }
+
+  async function reloadPlanFromDB() {
+    const ws = getCurrentWeekStart()
+    let attempts = 0
+    const maxAttempts = 8
+
+    const tryLoad = async () => {
+      attempts++
+      const { data: plans } = await supabase
+        .from('meal_plans').select('*')
+        .eq('family_id', family.id).eq('week_start', ws).eq('generation_status', 'done')
+        .order('created_at', { ascending: false }).limit(1)
+
+      if (plans && plans.length > 0) {
+        setMealPlan(plans[0])
+        const { data: lists } = await supabase
+          .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
+        setGroceryLists(lists || [])
+        setState('view_plan')
+        return
+      }
+
+      if (attempts < maxAttempts) {
+        setTimeout(tryLoad, 2000)
+      } else {
+        setError('Plan generated but could not be retrieved from database. ' +
+          'Check SUPABASE_SERVICE_KEY in Replit Secrets.')
+        setState('context_review')
+      }
+    }
+
+    await tryLoad()
+  }
+
+  function updateMemberCtx(idx, field, val) {
+    const next = [...form.memberContexts]
+    next[idx] = { ...next[idx], [field]: val }
+    setForm(f => ({ ...f, memberContexts: next }))
+  }
+
+  if (state === 'loading') return (
+    <div className="min-h-screen flex items-center justify-center"><Bg/>
+      <div className="flex flex-col items-center gap-3">
+        <Loader2 className="animate-spin text-[#00C58A]" size={32}/>
+        <p className="text-slate-500 text-sm font-medium">Loading meal plan...</p>
+      </div>
+    </div>
+  )
+
+  if (state === 'no_profile') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-sm w-full text-center`}>
+        <Users className="mx-auto mb-4 text-[#00C58A]" size={40} strokeWidth={1.5}/>
+        <h2 className="text-xl font-black text-slate-800 mb-2">Profile Required</h2>
+        <p className="text-slate-500 text-sm mb-6">Complete your family profile first to unlock meal plans.</p>
+        <button onClick={() => navigate('/family-setup')} className={btnGreen + ' w-full'}>
+          Set Up My Family →
+        </button>
+      </div>
+    </div>
+  )
+
+  if (state === 'setup_budget') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <div className="flex items-center gap-3 mb-5">
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] flex items-center justify-center">
+            <Wallet size={20} className="text-white"/>
+          </div>
+          <div>
+            <h2 className="text-xl font-black text-slate-800">Monthly Grocery Budget</h2>
+            <p className="text-xs text-slate-400">Set once per month · locked after confirmation</p>
+          </div>
+        </div>
+        <p className="text-slate-500 text-sm mb-5 leading-relaxed">
+          Enter your total monthly grocery budget. We auto-split it:
+          <span className="font-semibold text-slate-700"> 40% staples · 50% weekly perishables · 10% dry fruits &amp; buffer.</span>
+        </p>
+        <div className="relative mb-4">
+          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-lg">₹</span>
+          <input type="number" placeholder="e.g. 10000" value={budgetInput}
+            onChange={e => setBudgetInput(e.target.value)}
+            className="w-full pl-9 pr-4 py-3.5 rounded-2xl border border-white/50 bg-white/60 text-slate-800 font-bold text-xl focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"/>
+        </div>
+        {budgetInput && parseFloat(budgetInput) > 0 && (
+          <div className="bg-white/40 rounded-2xl p-4 mb-5 grid grid-cols-3 gap-3 text-center">
+            {[['Staples',0.40],['Perishables',0.50],['Buffer',0.10]].map(([l,p]) => (
+              <div key={l}>
+                <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide">{l}</p>
+                <p className="text-sm font-black text-slate-800">{fmt(parseFloat(budgetInput)*p)}</p>
+                <p className="text-[10px] text-slate-400">{p*100}%</p>
+              </div>
+            ))}
+          </div>
+        )}
+        {error && <p className="text-red-500 text-sm mb-3 font-medium">{error}</p>}
+        <button onClick={saveBudget} className={btnGreen + ' w-full text-base py-4'}>
+          Confirm Budget &amp; Continue →
+        </button>
+      </div>
+    </div>
+  )
+
+  if (state === 'context_review') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <Calendar className="mb-4 text-[#00C58A]" size={32} strokeWidth={1.5}/>
+        <h2 className="text-xl font-black text-slate-800 mb-1">This Week's Plan</h2>
+        <p className="text-slate-400 text-sm mb-6">Week of {getCurrentWeekStart()}</p>
+        {weeklyCtx && (
+          <div className="bg-white/40 rounded-2xl p-4 mb-6 space-y-2 text-sm text-slate-600">
+            <p><span className="font-semibold">Eating out:</span> {weeklyCtx.eating_out || 'none'}</p>
+            <p><span className="font-semibold">Weekday cook time:</span> {weeklyCtx.weekday_cooking_time}</p>
+            {weeklyCtx.special_request && (
+              <p><span className="font-semibold">Special request:</span> {weeklyCtx.special_request}</p>
+            )}
+          </div>
+        )}
+        {saveError && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 mb-4 text-amber-700 text-xs font-medium">
+            {saveError}
+          </div>
+        )}
+        {error && <p className="text-red-500 text-sm mb-3">{error}</p>}
+        <div className="flex flex-col gap-3">
+          <button
+            onClick={() => weeklyCtx ? startGeneration(weeklyCtx) : (initForm(family, members), setState('context_form'))}
+            className={btnGreen + ' w-full text-base py-4'}>
+            <ChefHat size={20}/>
+            {weeklyCtx ? 'Generate Plan (No Changes)' : 'Set Up This Week'}
+          </button>
+          <button onClick={() => { initForm(family, members); setState('context_form') }}
+            className={btnGhost + ' w-full'}>
+            <Pencil size={16}/> Modify This Week's Details
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
+  if (state === 'context_form' && form) return (
+    <div className="min-h-screen"><Bg/>
+      <div className="max-w-2xl mx-auto px-4 py-8 space-y-4">
+        <div className={`${glass} p-5`}>
+          <h2 className="text-xl font-black text-slate-800">This Week's Details</h2>
+          <p className="text-slate-400 text-sm">Week of {getCurrentWeekStart()}</p>
+        </div>
+
+        <div className={`${glass} p-6`}>
+          <h3 className="font-black text-slate-800 mb-4 text-sm uppercase tracking-wide">Family This Week</h3>
+          <div className="space-y-5">
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Eating Out</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['none','None'],['1_to_2_times','1–2 times'],['frequently','Frequently']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,eatingOut:v}))}
+                    className={`${chipBase} ${form.eatingOut===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Weekday Cooking Time</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['under_20_mins','Under 20 min'],['20_40_mins','20–40 min'],['no_limit','No Limit']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,weekdayCookingTime:v}))}
+                    className={`${chipBase} ${form.weekdayCookingTime===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Weekend Cooking</label>
+              <div className="flex gap-2 flex-wrap">
+                {[['quick','Quick'],['elaborate','Elaborate'],['no_preference','No Preference']].map(([v,l]) => (
+                  <button key={v} onClick={() => setForm(f=>({...f,weekendCookingTime:v}))}
+                    className={`${chipBase} ${form.weekendCookingTime===v ? chipOn : chipOff}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Special Request (optional)</label>
+              <textarea value={form.specialRequest}
+                onChange={e => setForm(f=>({...f,specialRequest:e.target.value}))}
+                placeholder='e.g. "More protein for Papa", "No rice this week", "Use up the spinach in fridge"'
+                rows={2} className={inputCls + ' resize-none'}/>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">
+                Weekly Budget Override (optional — default: {fmt((budget?.daily_perishable_limit||0)*7)})
+              </label>
+              <div className="relative">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400">₹</span>
+                <input type="number" value={form.weeklyBudgetOverride}
+                  onChange={e => setForm(f=>({...f,weeklyBudgetOverride:e.target.value}))}
+                  placeholder="Leave blank to use calculated amount"
+                  className={inputCls + ' pl-8'}/>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {members.map((member, idx) => {
+          const mCtx   = form.memberContexts[idx] || {}
+          const isOpen = expandedMember === idx
+          const showWeight = mCtx.current_goal_override === 'weight_loss' || mCtx.current_goal_override === 'weight_gain'
+          const isOccNV    = member.dietary_type === 'occasional_non_veg' || member.dietary_type === 'occasional_nonveg'
+
+          return (
+            <div key={member.id} className={`${glass} overflow-hidden`}>
+              <button className="w-full p-5 flex items-center justify-between"
+                onClick={() => setExpandedMember(isOpen ? null : idx)}>
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#00C58A]/15 flex items-center justify-center text-lg">
+                    {member.gender==='female'?'👩':member.gender==='male'?'👨':'🧑'}
+                  </div>
+                  <div className="text-left">
+                    <p className="font-black text-slate-800 text-sm">{member.name}</p>
+                    <p className="text-xs text-slate-400">{member.age}y · {(member.dietary_type||'mixed').replace(/_/g,' ')}</p>
+                  </div>
+                </div>
+                {isOpen ? <ChevronUp size={18} className="text-slate-400"/> : <ChevronDown size={18} className="text-slate-400"/>}
+              </button>
+
+              {isOpen && (
+                <div className="px-5 pb-5 space-y-4 border-t border-white/30 pt-4">
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Goal This Week</label>
+                    <div className="flex gap-2 flex-wrap">
+                      {GOAL_OPTIONS.map(({v,l}) => (
+                        <button key={v} onClick={() => updateMemberCtx(idx,'current_goal_override',v)}
+                          className={`${chipBase} text-xs ${mCtx.current_goal_override===v?chipOn:chipOff}`}>{l}</button>
+                      ))}
+                    </div>
+                  </div>
+                  {showWeight && (
+                    <div>
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Current Weight (kg) — any update?</label>
+                      <input type="number" value={mCtx.current_weight_kg||''}
+                        onChange={e => updateMemberCtx(idx,'current_weight_kg',e.target.value)}
+                        placeholder={`Last recorded: ${member.weight_kg||'?'} kg`} className={inputCls}/>
+                    </div>
+                  )}
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">How feeling this week? (optional)</label>
+                    <input type="text" value={mCtx.feeling_this_week||''}
+                      onChange={e => updateMemberCtx(idx,'feeling_this_week',e.target.value)}
+                      placeholder="e.g. low energy, bloated, recovering from cold" className={inputCls}/>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-1">Active Medications &amp; Timing</label>
+                    <p className="text-[10px] text-slate-400 mb-2">e.g. "Metformin with breakfast, Iron pill at night"</p>
+                    <input type="text" value={mCtx.active_medications||''}
+                      onChange={e => updateMemberCtx(idx,'active_medications',e.target.value)}
+                      placeholder="Type medication name and when taken" className={inputCls}/>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Fasting Days This Week</label>
+                    <div className="flex gap-2 flex-wrap">
+                      {WEEK_DAYS.map((day,di) => {
+                        const on = (mCtx.fasting_days_this_week||[]).includes(day)
+                        return (
+                          <button key={day} onClick={() => {
+                            const curr = mCtx.fasting_days_this_week||[]
+                            updateMemberCtx(idx,'fasting_days_this_week', on?curr.filter(d=>d!==day):[...curr,day])
+                          }} className={`${chipBase} text-xs ${on?'bg-amber-500 text-white border-amber-500':chipOff}`}>
+                            {DAY_SHORT[di]}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Ekadashi this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'ekadashi_this_week',!mCtx.ekadashi_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.ekadashi_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.ekadashi_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Festival fast this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'festival_fast_this_week',!mCtx.festival_fast_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.festival_fast_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.festival_fast_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                  {isOccNV && (
+                    <div>
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Non-Veg Days This Week</label>
+                      <div className="flex gap-2 flex-wrap">
+                        {WEEK_DAYS.map((day,di) => {
+                          const on = (mCtx.non_veg_days_this_week||[]).includes(day)
+                          return (
+                            <button key={day} onClick={() => {
+                              const curr = mCtx.non_veg_days_this_week||[]
+                              updateMemberCtx(idx,'non_veg_days_this_week', on?curr.filter(d=>d!==day):[...curr,day])
+                            }} className={`${chipBase} text-xs ${on?'bg-orange-500 text-white border-orange-500':chipOff}`}>
+                              {DAY_SHORT[di]}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-slate-700">Tiffin/Lunchbox this week?</label>
+                    <button onClick={() => updateMemberCtx(idx,'tiffin_this_week',!mCtx.tiffin_this_week)}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${mCtx.tiffin_this_week?'bg-[#00C58A]':'bg-slate-200'}`}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${mCtx.tiffin_this_week?'translate-x-7':'translate-x-1'}`}/>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        })}
+
+        {error && <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-red-700 text-sm font-medium">{error}</div>}
+        <button onClick={saveContextAndGenerate} className={btnGreen + ' w-full text-base py-4'}>
+          <ChefHat size={20}/> Save &amp; Generate My 7-Day Plan
+        </button>
+      </div>
+    </div>
+  )
+
+  if (state === 'generating') return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-md w-full`}>
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] flex items-center justify-center">
+            <ChefHat size={24} className="text-white"/>
+          </div>
+          <div>
+            <h2 className="text-xl font-black text-slate-800">Generating Your Plan</h2>
+            <p className="text-xs text-slate-400">Clinical AI · saves automatically · 30–90 seconds</p>
+          </div>
+        </div>
+        <div className="h-2 bg-slate-100 rounded-full mb-4 overflow-hidden">
+          <div className="h-full bg-gradient-to-r from-[#00C58A] to-cyan-400 rounded-full transition-all duration-1000"
+            style={{ width: `${genStatus.progress}%` }}/>
+        </div>
+        <p className="text-sm text-slate-600 font-semibold mb-6 min-h-[20px]">{genStatus.message}</p>
+        <div className="space-y-2.5">
+          {[
+            [15,'Conflict detection engine'],
+            [25,'Medication absorption windows'],
+            [35,'ICMR calorie targets per member'],
+            [38,'Harmony Score calculation'],
+            [45,'Monthly staples list (Gemini Call 1)'],
+            [60,'21 personalised meals — One Base, Many Plates (Gemini Call 2)'],
+            [82,'Nutritional buffer — dry fruits &amp; seasonal produce (Gemini Call 3)'],
+            [97,'Saving to your account (service role)'],
+          ].map(([threshold, label]) => {
+            const done = genStatus.progress >= threshold
+            return (
+              <div key={label} className={`flex items-center gap-3 text-sm transition-all ${done?'text-slate-700':'text-slate-300'}`}>
+                {done
+                  ? <CheckCircle2 size={16} className="text-[#00C58A] shrink-0"/>
+                  : <div className="w-4 h-4 rounded-full border-2 border-slate-200 shrink-0"/>}
+                <span dangerouslySetInnerHTML={{__html: label}}/>
+              </div>
+            )
+          })}
+        </div>
+        {error && (
+          <div className="mt-5 bg-red-50 rounded-2xl p-4 text-red-700 text-sm font-medium">
+            {error}
+            <button onClick={() => setState('context_review')} className="block mt-2 text-red-600 underline text-xs">Go back</button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  if (state === 'view_plan' && mealPlan) {
+    const days      = mealPlan.days || []
+    const harmony   = mealPlan.harmony_score_breakdown || {}
+    const conflicts = mealPlan.conflicts_resolved || []
+    const dayData   = days[activeDay]
+    const mealTypes = ['breakfast','lunch','dinner']
+
+    return (
+      <div className="min-h-screen pb-24"><Bg/>
+        <div className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
+
+          <div className={`${glass} p-5 flex items-center justify-between`}>
+            <div>
+              <h1 className="text-xl font-black text-slate-800">This Week's Plan</h1>
+              <p className="text-xs text-slate-400">Week of {mealPlan.week_start}</p>
+            </div>
+            <button onClick={() => { setState('context_review') }}
+              className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-[#00C58A] transition font-bold">
+              <RefreshCw size={13}/> Regenerate
+            </button>
+          </div>
+
+          {saveError && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex gap-3">
+              <AlertTriangle size={18} className="text-amber-500 shrink-0 mt-0.5"/>
+              <p className="text-amber-700 text-xs font-medium leading-relaxed">{saveError}</p>
+            </div>
+          )}
+
+          <div className={`${glassDark} p-5`}>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Shield size={18} className="text-[#00C58A]"/>
+                <span className="text-white font-black text-sm">Family Harmony Score</span>
+              </div>
+              <span className={`text-xs px-3 py-1 rounded-full font-bold ${
+                harmony.tier==='Excellent'?'bg-green-500/20 text-green-400':
+                harmony.tier==='Good'?'bg-blue-500/20 text-blue-400':'bg-amber-500/20 text-amber-400'
+              }`}>{harmony.tier||'N/A'}</span>
+            </div>
+            <div className="flex items-center gap-5">
+              <div className="relative w-16 h-16 shrink-0">
+                <svg viewBox="0 0 36 36" className="w-16 h-16 -rotate-90">
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="3"/>
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="#00C58A" strokeWidth="3"
+                    strokeDasharray={`${(harmony.score||80)*0.88} 88`} strokeLinecap="round"/>
+                </svg>
+                <span className="absolute inset-0 flex items-center justify-center text-white font-black text-sm">
+                  {harmony.score||80}
+                </span>
+              </div>
+              <div className="flex-1 space-y-1.5">
+                {(harmony.deductions||[]).slice(0,2).map((d,i)=>(
+                  <p key={i} className="text-xs text-red-400">−{d.points} {d.reason}</p>
+                ))}
+                {(harmony.additions||[]).slice(0,2).map((a,i)=>(
+                  <p key={i} className="text-xs text-green-400">+{a.points} {a.reason}</p>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {(Array.isArray(conflicts) ? conflicts : conflicts.resolved||[]).length > 0 && (
+            <div className={`${glass} p-4`}>
+              <p className="text-xs font-black text-[#00C58A] uppercase tracking-wide mb-3">Conflicts Resolved Automatically</p>
+              {(Array.isArray(conflicts) ? conflicts : conflicts.resolved||[]).map((c,i)=>(
+                <div key={i} className="flex items-start gap-2 text-sm text-slate-600 mb-1.5">
+                  <CheckCircle2 size={14} className="text-[#00C58A] mt-0.5 shrink-0"/>{c}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {(days.length ? days : WEEK_DAYS.map(d=>({dayName:d}))).map((day,i)=>(
+              <button key={i} onClick={() => setActiveDay(i)}
+                className={`shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                  activeDay===i?'bg-[#00C58A] text-white shadow-lg':'bg-white/60 text-slate-600 border border-white/50'
+                }`}>
+                {(day.dayName||WEEK_DAYS[i]).slice(0,3)}
+              </button>
+            ))}
+          </div>
+
+          {dayData ? mealTypes.map(mealType => {
+            const meal = dayData.meals?.[mealType]
+            if (!meal?.recipeName) return null
+            return (
+              <div key={mealType} className={`${glass} p-5`}>
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <span className="text-[10px] font-black text-[#00C58A] uppercase tracking-widest">{mealType}</span>
+                    <h3 className="text-base font-black text-slate-800 leading-tight">{meal.recipeName}</h3>
+                  </div>
+                  <div className="flex gap-3 text-xs text-slate-400 shrink-0">
+                    {meal.prepTimeMin && <span className="flex items-center gap-1"><Clock size={11}/>{meal.prepTimeMin}m</span>}
+                    {meal.estimatedCost > 0 && <span>₹{meal.estimatedCost}</span>}
+                  </div>
+                </div>
+                {meal.memberPlates && Object.entries(meal.memberPlates).map(([name, plate])=>(
+                  <div key={name} className="mt-3 pl-4 border-l-2 border-[#00C58A]/30">
+                    <p className="text-xs font-black text-slate-700">
+                      {name} <span className="font-normal text-slate-400">{plate.portionNote}</span>
+                    </p>
+                    {(plate.modifications||[]).length>0 && (
+                      <p className="text-xs text-amber-600 mt-0.5">⚠ {plate.modifications.join(' · ')}</p>
+                    )}
+                    {(plate.additives||[]).length>0 && (
+                      <p className="text-xs text-green-600 mt-0.5">+ {plate.additives.join(' · ')}</p>
+                    )}
+                    {plate.clinicalWarning && (
+                      <p className="text-xs text-red-500 mt-0.5 font-semibold">🩺 {plate.clinicalWarning}</p>
+                    )}
+                    {plate.pullBefore && (
+                      <p className="text-xs text-blue-500 mt-0.5">🖐 {plate.pullBefore}</p>
+                    )}
+                  </div>
+                ))}
+                {(dayData.fastingMembers||[]).length > 0 && (
+                  <p className="mt-3 text-xs text-amber-600 bg-amber-50 rounded-xl px-3 py-2">
+                    🌙 {dayData.fastingMembers.join(', ')} fasting — {dayData.fastingMealSuggestion}
+                  </p>
+                )}
+              </div>
+            )
+          }) : (
+            <div className={`${glass} p-8 text-center text-slate-400`}>
+              <p className="font-semibold">No meals for this day.</p>
+            </div>
+          )}
+
+          {groceryLists.length > 0 && (
+            <div className={`${glass} p-5`}>
+              <div className="flex items-center gap-2 mb-3">
+                <ShoppingCart size={16} className="text-[#00C58A]"/>
+                <span className="font-black text-slate-800 text-sm">Grocery Lists Generated</span>
+              </div>
+              <div className="flex gap-2 flex-wrap mb-4">
+                {groceryLists.map(list=>(
+                  <div key={list.id} className="bg-white/50 rounded-xl px-3 py-2 text-xs border border-white/60">
+                    <span className="font-black capitalize text-slate-700">{list.list_type}</span>
+                    <span className="text-slate-400 ml-2">{fmt(list.total_cost)}</span>
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => navigate('/grocery')}
+                className={btnGreen + ' w-full'}>
+                View Full Grocery List <ArrowRight size={15}/>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return null
+}
+
+=== END: src/pages/MealPlanPage.jsx ===
+
+=== FILE: src/pages/WeeklyContext.jsx ===
+FILE NOT FOUND
+
+=== END: src/pages/WeeklyContext.jsx ===
+
+=== FILE: src/pages/OBMPTestPage.jsx ===
+import { useState } from 'react'
+
+const API = import.meta.env.VITE_API_URL || ''
+
+function Pill({ color, text }) {
+  const colors = {
+    red:    'bg-red-100 text-red-700',
+    green:  'bg-green-100 text-green-700',
+    amber:  'bg-amber-100 text-amber-800',
+    blue:   'bg-blue-100 text-blue-700',
+    slate:  'bg-slate-100 text-slate-600',
+    orange: 'bg-orange-100 text-orange-700',
+  }
+  return (
+    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold mr-1 mb-1 ${colors[color] || colors.slate}`}>
+      {text}
+    </span>
+  )
+}
+
+function Section({ title, color, children }) {
+  const borders = { red:'border-red-200 bg-red-50', green:'border-green-200 bg-green-50',
+    amber:'border-amber-200 bg-amber-50', blue:'border-blue-200 bg-blue-50',
+    orange:'border-orange-200 bg-orange-50', slate:'border-slate-200 bg-slate-50' }
+  return (
+    <div className={`rounded-xl border p-3 ${borders[color] || borders.slate}`}>
+      <div className="text-xs font-black uppercase tracking-wider text-slate-400 mb-2">{title}</div>
+      {children}
+    </div>
+  )
+}
+
+export default function OBMPTestPage() {
+  const [pingResult,   setPingResult]   = useState(null)
+  const [obmpResult,   setObmpResult]   = useState(null)
+  const [recipeResult, setRecipeResult] = useState(null)
+  const [loading,      setLoading]      = useState('')
+  const [error,        setError]        = useState(null)
+
+  async function ping() {
+    setLoading('ping')
+    try {
+      const r = await fetch(`${API}/api/test-engine/ping`)
+      setPingResult(await r.json())
+    } catch(e) { setError('Ping failed: ' + e.message) }
+    setLoading('')
+  }
+
+  async function testRecipes() {
+    setLoading('recipes')
+    try {
+      const r = await fetch(`${API}/api/test-engine/recipes`)
+      setRecipeResult(await r.json())
+    } catch(e) { setError('Recipe test failed: ' + e.message) }
+    setLoading('')
+  }
+
+  async function runOBMP() {
+    setLoading('obmp')
+    setError(null)
+    setObmpResult(null)
+    try {
+      const r = await fetch(`${API}/api/test-engine/obmp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || JSON.stringify(d))
+      setObmpResult(d)
+    } catch(e) { setError(e.message) }
+    setLoading('')
+  }
+
+  const scoreColor = s => s >= 80 ? 'text-emerald-600' : s >= 60 ? 'text-blue-600' : s >= 40 ? 'text-amber-600' : 'text-red-600'
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-emerald-50 p-4">
+      <div className="max-w-4xl mx-auto space-y-4">
+
+        {/* Header */}
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+          <h1 className="text-2xl font-black text-slate-800 mb-1">🧪 Internal Engine Test</h1>
+          <p className="text-slate-500 text-sm mb-4">
+            Tests run <strong>without Gemini</strong>. Engine is deterministic — same input always gives same output.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <button onClick={ping} disabled={loading === 'ping'}
+              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-bold transition-all disabled:opacity-50">
+              {loading === 'ping' ? '⏳...' : '① Ping Engine'}
+            </button>
+            <button onClick={testRecipes} disabled={loading === 'recipes'}
+              className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-sm font-bold transition-all disabled:opacity-50">
+              {loading === 'recipes' ? '⏳...' : '② Test Recipe DB'}
+            </button>
+            <button onClick={runOBMP} disabled={loading === 'obmp'}
+              className="px-6 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-sm font-bold transition-all disabled:opacity-50">
+              {loading === 'obmp' ? '⏳ Running...' : '③ Run OBMP Test'}
+            </button>
+          </div>
+        </div>
+
+        {/* Error */}
+        {error && (
+          <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-red-800 text-sm font-mono">
+            ❌ {error}
+          </div>
+        )}
+
+        {/* Ping result */}
+        {pingResult && (
+          <div className={`rounded-xl p-4 text-sm font-mono border ${
+            pingResult.status === 'ENGINE_OK'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-800'}`}>
+            <strong>Engine Ping:</strong> {pingResult.status} &nbsp;|&nbsp;
+            conflictEngine: {pingResult.conflictEngine ? '✅' : '❌'} &nbsp;|&nbsp;
+            calorieCalculator: {pingResult.calorieCalculator ? '✅' : '❌'}
+          </div>
+        )}
+
+        {/* Recipe DB result */}
+        {recipeResult && (
+          <div className={`rounded-xl p-4 border ${
+            recipeResult.columnNamesCorrect
+              ? 'bg-blue-50 border-blue-200'
+              : 'bg-red-50 border-red-200'}`}>
+            <div className="font-bold text-slate-700 mb-2">Recipe DB Check</div>
+            <div className="text-sm mb-2">{recipeResult.verdict}</div>
+            <div className="text-xs text-slate-500 mb-2">Total rows: {recipeResult.totalCountHeader}</div>
+            {recipeResult.sampleVegetarian?.length > 0 && (
+              <div className="text-xs">
+                <strong>Sample veg recipes:</strong>{' '}
+                {recipeResult.sampleVegetarian.map(r => r.recipe_name).join(' · ')}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* OBMP Result */}
+        {obmpResult && (
+          <div className="space-y-4">
+
+            {/* OBMP Claim Verdict — most important box */}
+            <div className={`rounded-2xl border-2 p-5 ${
+              obmpResult.obmpClaimVerification?.obmpClaimHolds
+                ? 'border-emerald-400 bg-emerald-50'
+                : 'border-red-400 bg-red-50'}`}>
+              <div className="text-lg font-black mb-2">
+                {obmpResult.obmpClaimVerification?.verdict}
+              </div>
+              <div className="flex flex-wrap gap-4 text-sm">
+                <span>Pull-before events: <strong>{obmpResult.obmpClaimVerification?.membersWithPulls} members</strong></span>
+                <span>Portion adjustments: <strong>{obmpResult.obmpClaimVerification?.membersWithPortionAdj} members</strong></span>
+                <span>Ingredient swaps: <strong>{obmpResult.obmpClaimVerification?.membersWithSwaps} members</strong></span>
+              </div>
+            </div>
+
+            {/* Summary bar */}
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+              <div className="flex flex-wrap gap-6 items-center">
+                <div>
+                  <div className="text-xs text-slate-400 font-bold uppercase">Harmony Score</div>
+                  <div className={`text-4xl font-black ${scoreColor(obmpResult.harmonyScore)}`}>
+                    {obmpResult.harmonyScore}<span className="text-lg font-normal text-slate-400">/100</span>
+                  </div>
+                  <div className="text-sm text-slate-500">{obmpResult.harmonyLabel}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400 font-bold uppercase">Conflicts Detected</div>
+                  <div className="text-2xl font-black text-amber-600">{obmpResult.conflictCount}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400 font-bold uppercase">Strictest Family Diet</div>
+                  <div className="font-bold text-slate-700">{obmpResult.familyStrictDiet}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400 font-bold uppercase">Engine</div>
+                  <div className="text-xs text-emerald-600 font-bold">{obmpResult.engineStatus}</div>
+                </div>
+              </div>
+              {obmpResult.globalExclusions?.length > 0 && (
+                <div className="mt-4 pt-4 border-t border-slate-100">
+                  <div className="text-xs font-bold text-slate-400 uppercase mb-2">
+                    Global Exclusions — removed from ALL recipes in pool
+                  </div>
+                  <div className="flex flex-wrap">
+                    {obmpResult.globalExclusions.map((e,i) => <Pill key={i} color="red" text={e} />)}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Per-member cards */}
+            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
+              Per-Member OBMP Plate Modifiers (deterministic engine output)
+            </div>
+            {obmpResult.obmpPerMember?.map((m, i) => (
+              <div key={i} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="text-xl font-black text-slate-800">{m.name}</h3>
+                    <p className="text-sm text-slate-500">
+                      {m.age}yr · {m.diet}
+                      {m.conditions.length > 0 && <span className="text-amber-600"> · {m.conditions.join(' + ')}</span>}
+                      {m.medications && (typeof m.medications === 'string' ? m.medications : m.medications.join(', ')) && <span className="text-purple-600"> · 💊 {typeof m.medications === 'string' ? m.medications : m.medications.join(', ')}</span>}
+                    </p>
+                  </div>
+                  <div className="text-right bg-slate-50 rounded-xl px-4 py-2">
+                    <div className="text-xs text-slate-400 font-bold uppercase">ICMR Target</div>
+                    <div className="text-2xl font-black text-emerald-600">{m.dailyKcal} kcal</div>
+                    <div className="text-xs text-slate-500">{m.dailyProteinG}g protein</div>
+                    <div className="text-xs text-slate-400 mt-1">
+                      B:{m.breakfastKcal} · L:{m.lunchKcal} · D:{m.dinnerKcal}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+                  <Section title="Portion Rule" color="slate">
+                    <div className="text-sm text-slate-700">{m.portionNote}</div>
+                    {m.portionMultiplier !== 1.0 && (
+                      <div className="mt-1 text-xs font-black text-amber-600">
+                        × {m.portionMultiplier} of base portion
+                        {m.portionMultiplier < 1
+                          ? ` (${Math.round((1 - m.portionMultiplier) * 100)}% less than standard)`
+                          : ` (${Math.round((m.portionMultiplier - 1) * 100)}% more than standard)`}
+                      </div>
+                    )}
+                  </Section>
+
+                  <Section title="Pull-Before Events" color={m.pullBeforeEvents.length ? 'amber' : 'slate'}>
+                    {m.pullBeforeEvents.length ? (
+                      <>
+                        <div className="text-xs font-bold text-amber-700 mb-1">
+                          Serve {m.name}'s plate BEFORE adding these to the pot:
+                        </div>
+                        <div className="flex flex-wrap">
+                          {m.pullBeforeEvents.map((p,pi) => <Pill key={pi} color="amber" text={p} />)}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-xs text-slate-400">No pull-before events for this member</div>
+                    )}
+                  </Section>
+
+                  {m.hardExclusions.length > 0 && (
+                    <Section title="Hard Exclusions (never in recipe pool)" color="red">
+                      <div className="flex flex-wrap">
+                        {m.hardExclusions.slice(0,12).map((e,ei) => <Pill key={ei} color="red" text={e} />)}
+                        {m.hardExclusions.length > 12 && (
+                          <span className="text-xs text-red-400">+{m.hardExclusions.length - 12} more</span>
+                        )}
+                      </div>
+                    </Section>
+                  )}
+
+                  {m.additions.length > 0 && (
+                    <Section title="Additions / Extras for this plate" color="green">
+                      <div className="flex flex-wrap">
+                        {m.additions.map((a,ai) => <Pill key={ai} color="green" text={'+ ' + a} />)}
+                      </div>
+                    </Section>
+                  )}
+
+                  {Object.keys(m.substitutes).length > 0 && (
+                    <Section title="Ingredient Substitutions" color="blue">
+                      {Object.entries(m.substitutes).map(([from, to]) => (
+                        <div key={from} className="text-xs text-blue-700 mb-1">
+                          <span className="line-through text-slate-400">{from}</span>
+                          <span className="mx-1">→</span>
+                          <strong>{to}</strong>
+                        </div>
+                      ))}
+                    </Section>
+                  )}
+
+                  {m.clinicalWarnings.length > 0 && (
+                    <Section title="Clinical Warnings" color="orange">
+                      {m.clinicalWarnings.map((w,wi) => (
+                        <div key={wi} className="text-xs text-orange-800 mb-1">⚕️ {w}</div>
+                      ))}
+                    </Section>
+                  )}
+
+                </div>
+              </div>
+            ))}
+
+            {/* Sample meal card — OBMP proof */}
+            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1 mt-2">
+              Sample OBMP Meal Card — One Base, Different Plates
+            </div>
+            <div className="bg-white rounded-2xl shadow-sm border-2 border-emerald-300 p-5">
+              <div className="text-xs text-emerald-600 font-bold uppercase mb-1">
+                {obmpResult.sampleMealCard?.slot}
+              </div>
+              <div className="text-xl font-black text-slate-800 mb-1">
+                {obmpResult.sampleMealCard?.baseDish}
+              </div>
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2 text-xs font-bold text-emerald-700 mb-4">
+                {obmpResult.sampleMealCard?.cookingNote}
+              </div>
+              <div className="space-y-3">
+                {obmpResult.sampleMealCard?.memberPlates?.map((p, i) => (
+                  <div key={i} className="border border-slate-100 rounded-xl p-4">
+                    <div className="font-bold text-slate-800 mb-2">🍽️ {p.member}'s Plate</div>
+                    {p.pullBefore && (
+                      <div className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-2">
+                        {p.pullBefore}
+                      </div>
+                    )}
+                    <div className="text-xs text-slate-600 mb-1">{p.portionNote}</div>
+                    {p.portionMultiplier !== 1.0 && (
+                      <div className="text-xs font-bold text-amber-600 mb-1">
+                        Serve {Math.round(p.portionMultiplier * 100)}% of base quantity
+                      </div>
+                    )}
+                    <div className="flex flex-wrap mt-1">
+                      {p.extraAdd.map((a,ai) => <Pill key={ai} color="green" text={'+ ' + a} />)}
+                    </div>
+                    {Object.entries(p.swap || {}).map(([f, t]) => (
+                      <div key={f} className="text-xs text-blue-600">
+                        Replace <span className="line-through text-slate-400">{f}</span> → <strong>{t}</strong>
+                      </div>
+                    ))}
+                    {p.warnings.map((w, wi) => (
+                      <div key={wi} className="text-xs text-orange-700 mt-1">⚕️ {w}</div>
+                    ))}
+                    {!p.pullBefore && p.portionMultiplier === 1.0 && p.extraAdd.length === 0 && Object.keys(p.swap||{}).length === 0 && (
+                      <div className="text-xs text-slate-400">Standard plate — no modifications</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+=== END: src/pages/OBMPTestPage.jsx ===
+
+=== FILE: src/App.jsx ===
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { AuthProvider, useAuth } from './contexts/AuthContext'
+import ProtectedRoute from './components/ProtectedRoute'
+import LoginPage from './pages/LoginPage'
+import RegisterPage from './pages/RegisterPage'
+import Dashboard from './pages/Dashboard'
+import FamilySetup from './pages/FamilySetup'
+import MealPlanPage from './pages/MealPlanPage'
+import ComingSoon from './pages/ComingSoon'
+import OBMPTestPage from './pages/OBMPTestPage'
+
+function CatchAll() {
+  const { user, loading } = useAuth()
+  if (loading) return null
+  return <Navigate to={user ? '/dashboard' : '/login'} replace />
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <Dashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/family-setup"
+            element={
+              <ProtectedRoute>
+                <FamilySetup />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/meal-plan/*"
+            element={
+              <ProtectedRoute>
+                <MealPlanPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {['/chat', '/profile', '/grocery', '/recipes', '/health'].map((path) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <ProtectedRoute>
+                  <ComingSoon />
+                </ProtectedRoute>
+              }
+            />
+          ))}
+
+          <Route path="/test-engine" element={<OBMPTestPage />} />
+          <Route path="/" element={<CatchAll />} />
+          <Route path="*" element={<CatchAll />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
+  )
+}
+
+=== END: src/App.jsx ===
+
+=== FILE: src/pages/FamilySetup.jsx ===
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import AIProfileChat from '../components/AIProfileChat'
+
+// ─── CONSTANTS ────────────────────────────────────────────────────────────────
+
+const INDIAN_STATES = [
+  'Andhra Pradesh','Arunachal Pradesh','Assam','Bihar','Chhattisgarh',
+  'Delhi','Goa','Gujarat','Haryana','Himachal Pradesh','Jharkhand',
+  'Karnataka','Kerala','Madhya Pradesh','Maharashtra','Manipur',
+  'Meghalaya','Mizoram','Nagaland','Odisha','Punjab','Rajasthan',
+  'Sikkim','Tamil Nadu','Telangana','Tripura','Uttar Pradesh',
+  'Uttarakhand','West Bengal','Jammu & Kashmir','Ladakh',
+]
+
+const APPLIANCES = [
+  { value: 'gas_stove',       label: 'Gas Stove',       icon: '🔥' },
+  { value: 'induction',       label: 'Induction',        icon: '⚡' },
+  { value: 'microwave',       label: 'Microwave',        icon: '📦' },
+  { value: 'oven_otg',        label: 'Oven / OTG',       icon: '🍞' },
+  { value: 'mixer_grinder',   label: 'Mixer-Grinder',    icon: '🌀' },
+  { value: 'air_fryer',       label: 'Air Fryer',        icon: '💨' },
+  { value: 'pressure_cooker', label: 'Pressure Cooker',  icon: '♨️' },
+  { value: 'rice_cooker',     label: 'Rice Cooker',      icon: '🍚' },
+]
+
+const HEALTH_CONDITIONS = [
+  { value: 'diabetes_type_2',  label: 'Diabetes Type 2'  },
+  { value: 'hypertension',     label: 'Hypertension'      },
+  { value: 'anaemia',          label: 'Anaemia'           },
+  { value: 'obesity',          label: 'Obesity'           },
+  { value: 'high_cholesterol', label: 'High Cholesterol'  },
+  { value: 'hypothyroid',      label: 'Hypothyroid'       },
+  { value: 'pcos',             label: 'PCOS'              },
+  { value: 'kidney_issues',    label: 'Kidney Issues'     },
+]
+
+const ALLERGENS = [
+  { value: 'peanuts',   label: '🥜 Peanuts'    },
+  { value: 'dairy',     label: '🥛 Dairy'      },
+  { value: 'gluten',    label: '🌾 Gluten'     },
+  { value: 'tree_nuts', label: '🌰 Tree Nuts'  },
+  { value: 'shellfish', label: '🦐 Shellfish'  },
+  { value: 'soy',       label: '🫘 Soy'        },
+  { value: 'eggs',      label: '🥚 Eggs'       },
+  { value: 'sesame',    label: '🌿 Sesame'     },
+]
+
+const DAYS = [
+  { value: 'mon', label: 'Mon' },
+  { value: 'tue', label: 'Tue' },
+  { value: 'wed', label: 'Wed' },
+  { value: 'thu', label: 'Thu' },
+  { value: 'fri', label: 'Fri' },
+  { value: 'sat', label: 'Sat' },
+  { value: 'sun', label: 'Sun' },
+]
+
+const NONVEG_TYPES = [
+  { value: 'chicken', label: '🍗 Chicken' },
+  { value: 'mutton',  label: '🥩 Mutton'  },
+  { value: 'fish',    label: '🐟 Fish'    },
+  { value: 'eggs',    label: '🥚 Eggs'    },
+]
+
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+
+function toggle(arr, item) {
+  return arr.includes(item) ? arr.filter(x => x !== item) : [...arr, item]
+}
+
+function getAutoGoal(age) {
+  const a = parseInt(age)
+  if (!a || a <= 0) return ''
+  if (a < 5)  return 'early_childhood_nutrition'
+  if (a <= 12) return 'healthy_growth'
+  if (a >= 60) return 'senior_nutrition'
+  return ''
+}
+
+function isGoalLocked(age) {
+  const a = parseInt(age)
+  return (a > 0 && a < 5) || (a >= 5 && a <= 12)
+}
+
+function getGoalOptions(age) {
+  const a = parseInt(age)
+  const base = [
+    { value: 'maintain',         label: 'Maintain Weight'     },
+    { value: 'weight_gain',      label: 'Weight Gain'         },
+    { value: 'build_muscle',     label: 'Build Muscle'        },
+    { value: 'manage_condition', label: 'Manage Condition'    },
+    { value: 'no_goal',          label: 'No Specific Goal'    },
+  ]
+  if (a >= 13 && a <= 17) return base
+  if (a >= 60) return [{ value: 'senior_nutrition', label: 'Senior Nutrition' }, { value: 'weight_loss', label: 'Weight Loss' }, ...base]
+  return [{ value: 'weight_loss', label: 'Weight Loss' }, ...base]
+}
+
+function calcCalories(m) {
+  const age = parseInt(m.age)
+  const wt  = parseFloat(m.weight_kg)
+  const ht  = parseFloat(m.height_cm)
+  if (!age || !wt || !ht || !m.activity_level || !m.gender) return null
+
+  let bmr
+  if (m.gender === 'male')        bmr = 10 * wt + 6.25 * ht - 5 * age + 5
+  else if (m.gender === 'female') bmr = 10 * wt + 6.25 * ht - 5 * age - 161
+  else                            bmr = 10 * wt + 6.25 * ht - 5 * age - 78
+
+  const mult = { sedentary: 1.2, lightly_active: 1.375, moderately_active: 1.55, very_active: 1.725 }
+  const tdee = bmr * (mult[m.activity_level] || 1.2)
+
+  const pace = m.goal_pace
+  if (m.primary_goal === 'weight_loss') {
+    const deficit = pace === 'slow' ? 250 : pace === 'moderate' ? 500 : 400
+    return Math.round(tdee - deficit)
+  }
+  if (m.primary_goal === 'weight_gain') {
+    const surplus = pace === 'slow' ? 250 : pace === 'moderate' ? 500 : 400
+    return Math.round(tdee + surplus)
+  }
+  if (m.primary_goal === 'build_muscle') return Math.round(tdee + 300)
+  return Math.round(tdee)
+}
+
+function makeMember() {
+  return {
+    name: '', age: '', gender: '', height_cm: '', weight_kg: '',
+    activity_level: '', primary_goal: '', goal_pace: '',
+    health_conditions: [], dietary_type: '',
+    occasional_nonveg_days: [], occasional_nonveg_types: [],
+    religious_cultural_rules: 'none', spice_tolerance: '',
+    allergies: [], ingredient_dislikes: [],
+    fasting_baseline: 'no_fasting', fasting_days: [],
+    ekadashi: false, festival_fasting_alerts: true, tiffin_needed: 'no',
+    medications: '',
+  }
+}
+
+// ─── SHARED UI ────────────────────────────────────────────────────────────────
+
+function FieldLabel({ children, optional }) {
+  return (
+    <p className="text-sm font-medium text-gray-700 mb-2">
+      {children}
+      {optional && <span className="ml-1 text-xs font-normal text-gray-400">(optional)</span>}
+    </p>
+  )
+}
+
+function Chips({ options, selected, onChange, multi = true }) {
+  const safeSelected = selected ?? (multi ? [] : '')
+  return (
+    <div className="flex flex-wrap gap-2">
+      {options.map(o => {
+        const on = multi ? safeSelected.includes(o.value) : safeSelected === o.value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            onClick={() => multi ? onChange(toggle(safeSelected, o.value)) : onChange(o.value)}
+            className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-all duration-150 select-none ${
+              on ? 'bg-green-600 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-green-50 hover:text-green-700'
+            }`}
+          >
+            {o.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function TextInput({ label, type = 'text', value, onChange, placeholder, optional }) {
+  return (
+    <div>
+      <FieldLabel optional={optional}>{label}</FieldLabel>
+      <input
+        type={type}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={placeholder}
+        min={type === 'number' ? 0 : undefined}
+        className="w-full px-4 py-3 border border-gray-200 rounded-xl text-gray-800 placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-green-400 focus:border-transparent transition text-sm"
+      />
+    </div>
+  )
+}
+
+function Toggle({ label, description, value, onChange }) {
+  return (
+    <div className="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
+      <div>
+        <p className="text-sm font-medium text-gray-700">{label}</p>
+        {description && <p className="text-xs text-gray-400 mt-0.5">{description}</p>}
+      </div>
+      <button
+        type="button"
+        onClick={() => onChange(!value)}
+        className={`relative w-10 h-6 rounded-full transition-colors duration-200 focus:outline-none ${value ? 'bg-green-500' : 'bg-gray-200'}`}
+      >
+        <div className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform duration-200 ${value ? 'translate-x-4' : 'translate-x-0.5'}`} />
+      </button>
+    </div>
+  )
+}
+
+function Divider({ label }) {
+  return (
+    <div className="flex items-center gap-3 my-5">
+      <div className="flex-1 h-px bg-gray-100" />
+      <span className="text-xs font-semibold text-gray-400 uppercase tracking-widest">{label}</span>
+      <div className="flex-1 h-px bg-gray-100" />
+    </div>
+  )
+}
+
+// ─── WIZARD SHELL ─────────────────────────────────────────────────────────────
+
+function Shell({ currentStep, totalSteps, title, subtitle, children, onNext, onBack, nextLabel = 'Continue →', nextDisabled = false, loading = false }) {
+  const pct = totalSteps > 0 ? Math.round((currentStep / totalSteps) * 100) : 0
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-emerald-50 flex flex-col">
+      <div className="h-0.5 bg-gray-100 fixed top-0 left-0 right-0 z-10">
+        <div className="h-full bg-green-500 transition-all duration-700 ease-out" style={{ width: `${pct}%` }} />
+      </div>
+
+      <div className="flex-1 flex items-start justify-center px-4 md:px-8 pt-10 pb-16">
+        <div className="w-full max-w-lg md:max-w-2xl lg:max-w-3xl xl:max-w-4xl">
+          <div className="flex items-center justify-between mb-4 px-1">
+            <span className="text-xs text-gray-400 font-medium">Step {currentStep} of {totalSteps}</span>
+            <span className="text-xs font-semibold text-green-600">{pct}% complete</span>
+          </div>
+
+          <div className="bg-white rounded-3xl shadow-xl shadow-gray-200/50 overflow-hidden">
+            <div className="px-8 pt-8">
+              <h2 className="text-2xl font-bold text-gray-800 tracking-tight leading-tight">{title}</h2>
+              {subtitle && <p className="text-sm text-gray-400 mt-1.5">{subtitle}</p>}
+            </div>
+
+            <div className="px-8 pt-6 pb-2">{children}</div>
+
+            <div className="px-8 pb-8 pt-6 flex gap-3">
+              {onBack && (
+                <button type="button" onClick={onBack}
+                  className="px-5 py-3 text-sm font-medium text-gray-500 border border-gray-200 rounded-xl hover:bg-gray-50 transition shrink-0">
+                  ← Back
+                </button>
+              )}
+              <button type="button" onClick={onNext} disabled={nextDisabled || loading}
+                className="flex-1 py-3 text-sm font-semibold bg-green-600 hover:bg-green-700 active:bg-green-800 disabled:bg-green-100 disabled:text-green-300 disabled:cursor-not-allowed text-white rounded-xl transition flex items-center justify-center gap-2">
+                {loading ? (
+                  <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />Saving profile...</>
+                ) : nextLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── MODE SELECTION ───────────────────────────────────────────────────────────
+
+function ModeSelect({ onSelectForm, onSelectAI }) {
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-emerald-50 flex items-center justify-center p-4 md:p-8">
+      <div className="w-full max-w-md md:max-w-lg lg:max-w-xl">
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 bg-green-600 rounded-2xl flex items-center justify-center text-3xl mx-auto mb-4 shadow-lg shadow-green-200">
+            🥗
+          </div>
+          <h1 className="text-2xl md:text-3xl font-bold text-gray-800 tracking-tight">Set up your family profile</h1>
+          <p className="text-gray-400 text-sm md:text-base mt-1.5">Choose how you'd like to get started</p>
+        </div>
+
+        <div className="space-y-3 md:grid md:grid-cols-2 md:gap-4 md:space-y-0">
+          {/* AI Option */}
+          <button onClick={onSelectAI}
+            className="w-full bg-white border-2 border-green-500 rounded-2xl p-5 text-left hover:bg-green-50 transition-all group shadow-sm">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center text-2xl group-hover:bg-green-200 transition shrink-0">
+                🤖
+              </div>
+              <div className="flex-1">
+                <p className="font-semibold text-gray-800">Talk to AI Assistant</p>
+                <p className="text-sm text-gray-500 mt-0.5 leading-relaxed">
+                  Speak or type in any Indian language. Our AI asks questions and fills your profile automatically.
+                </p>
+                <span className="inline-block mt-2 text-xs font-semibold text-green-700 bg-green-100 px-2.5 py-0.5 rounded-full">
+                  ✨ Recommended
+                </span>
+              </div>
+            </div>
+          </button>
+
+          {/* Form Option */}
+          <button onClick={onSelectForm}
+            className="w-full bg-white border border-gray-200 rounded-2xl p-5 text-left hover:bg-gray-50 transition-all group shadow-sm">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 bg-gray-100 rounded-xl flex items-center justify-center text-2xl group-hover:bg-gray-200 transition shrink-0">
+                📝
+              </div>
+              <div className="flex-1">
+                <p className="font-semibold text-gray-800">Fill the Form</p>
+                <p className="text-sm text-gray-500 mt-0.5 leading-relaxed">
+                  Step-by-step wizard. More control over every field. Takes 3–5 minutes.
+                </p>
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <p className="text-center text-xs text-gray-400 mt-6">
+          You can always edit your profile later from the Profile section.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+// ─── STEP 1: WELCOME ──────────────────────────────────────────────────────────
+
+function StepWelcome({ count, onCountChange, onNext, total }) {
+  return (
+    <Shell currentStep={1} totalSteps={total} title="Meet your family 👨‍👩‍👧‍👦"
+      subtitle="We'll build personalised nutrition profiles for every member."
+      onNext={onNext} nextLabel="Let's Begin →" nextDisabled={!count}>
+      <FieldLabel>How many people are in your family?</FieldLabel>
+      <div className="grid grid-cols-4 md:grid-cols-8 gap-3 mt-1">
+        {[1,2,3,4,5,6,7,8].map(n => (
+          <button key={n} type="button" onClick={() => onCountChange(n)}
+            className={`py-5 rounded-2xl text-2xl font-bold transition-all duration-150 ${
+              count === n ? 'bg-green-600 text-white shadow-lg shadow-green-200 scale-105' : 'bg-gray-50 text-gray-600 hover:bg-green-50 border border-gray-100'
+            }`}>
+            {n}
+          </button>
+        ))}
+      </div>
+      {count > 0 && (
+        <div className="mt-5 px-4 py-3 bg-green-50 rounded-2xl text-sm text-green-800">
+          ✨ We'll create profiles for all <strong>{count} {count === 1 ? 'person' : 'people'}</strong> — meal plans, calorie targets, and health insights will be personalised for each.
+        </div>
+      )}
+      <p className="text-xs text-gray-400 text-center mt-4">You can always add or remove members from your Profile page.</p>
+    </Shell>
+  )
+}
+
+// ─── STEP 2: FAMILY BASICS ────────────────────────────────────────────────────
+
+function StepFamilyBasics({ data, onChange, onNext, onBack, total }) {
+  const ok = data.state_region && data.household_dietary_baseline && data.meals_per_day && data.cooking_skill_level
+  const set = (field, val) => onChange({ ...data, [field]: val })
+
+  return (
+    <Shell currentStep={2} totalSteps={total} title="Your household" subtitle="These apply to everyone — you can override per member next."
+      onNext={onNext} onBack={onBack} nextDisabled={!ok}>
+      <div className="space-y-6">
+        <div>
+          <FieldLabel>Which state are you in?</FieldLabel>
+          <select value={data.state_region} onChange={e => set('state_region', e.target.value)}
+            className="w-full px-4 py-3 border border-gray-200 rounded-xl text-gray-800 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-green-400">
+            <option value="">Select state...</option>
+            {INDIAN_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </div>
+
+        <div>
+          <FieldLabel>App language</FieldLabel>
+          <Chips multi={false} selected={data.language_preference}
+            onChange={v => set('language_preference', v)}
+            options={[
+              { value: 'English', label: 'English' },
+              { value: 'Hindi', label: 'हिन्दी Hindi' },
+              { value: 'Bengali', label: 'বাংলা Bengali' },
+              { value: 'Tamil', label: 'தமிழ் Tamil' },
+              { value: 'Telugu', label: 'తెలుగు Telugu' },
+              { value: 'Marathi', label: 'मराठी Marathi' },
+              { value: 'Gujarati', label: 'ગુજરાતી Gujarati' },
+              { value: 'Kannada', label: 'ಕನ್ನಡ Kannada' },
+              { value: 'Malayalam', label: 'മലയാളം Malayalam' },
+              { value: 'Punjabi', label: 'ਪੰਜਾਬੀ Punjabi' },
+              { value: 'Odia', label: 'ଓଡ଼ିଆ Odia' },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel>Household dietary baseline</FieldLabel>
+          <Chips multi={false} selected={data.household_dietary_baseline}
+            onChange={v => set('household_dietary_baseline', v)}
+            options={[
+              { value: 'strictly_veg',   label: '🥦 Strictly Veg' },
+              { value: 'veg_with_eggs',  label: '🥚 Veg + Eggs'   },
+              { value: 'non_veg',        label: '🍗 Non-Veg'      },
+              { value: 'mixed',          label: '🍽️ Mixed'         },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel>Meals per day</FieldLabel>
+          <Chips multi={false} selected={data.meals_per_day}
+            onChange={v => set('meals_per_day', v)}
+            options={[
+              { value: '2_meals',        label: '2 Meals'           },
+              { value: '3_meals',        label: '3 Meals'           },
+              { value: '3_meals_snacks', label: '3 Meals + Snacks'  },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel>Cooking skill</FieldLabel>
+          <Chips multi={false} selected={data.cooking_skill_level}
+            onChange={v => set('cooking_skill_level', v)}
+            options={[
+              { value: 'beginner',     label: '🌱 Beginner'     },
+              { value: 'intermediate', label: '🍳 Intermediate' },
+              { value: 'experienced',  label: '👨‍🍳 Experienced' },
+            ]} />
+        </div>
+      </div>
+    </Shell>
+  )
+}
+
+// ─── STEP 3: APPLIANCES ───────────────────────────────────────────────────────
+
+function StepAppliances({ data, onChange, onNext, onBack, current, total }) {
+  return (
+    <Shell currentStep={current} totalSteps={total} title="Kitchen appliances" subtitle="We'll only suggest recipes you can actually make at home."
+      onNext={onNext} onBack={onBack}>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+        {APPLIANCES.map(ap => {
+          const on = data.appliances.includes(ap.value)
+          return (
+            <button key={ap.value} type="button"
+              onClick={() => onChange({ ...data, appliances: toggle(data.appliances, ap.value) })}
+              className={`flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-medium text-left transition-all ${
+                on ? 'bg-green-600 text-white shadow-sm' : 'bg-gray-50 text-gray-700 border border-gray-100 hover:border-green-200 hover:bg-green-50'
+              }`}>
+              <span className="text-xl shrink-0">{ap.icon}</span>
+              <span className="flex-1">{ap.label}</span>
+              {on && <span className="text-xs shrink-0">✓</span>}
+            </button>
+          )
+        })}
+      </div>
+      <p className="text-xs text-gray-400 text-center mt-5">Select all that apply. You can skip this if unsure.</p>
+    </Shell>
+  )
+}
+
+// ─── STEP 4+N: MEMBER FORM ────────────────────────────────────────────────────
+
+function StepMember({ idx, data, onChange, onNext, onBack, totalMembers, current, total }) {
+  const [dislikeInput, setDislikeInput] = useState('')
+  const set = (field, val) => onChange({ ...data, [field]: val })
+
+  const autoGoal   = getAutoGoal(data.age)
+  const goalLocked = isGoalLocked(data.age)
+  const goalOpts   = getGoalOptions(data.age)
+  const calories   = calcCalories(data)
+  const isOccNV    = data.dietary_type === 'occasional_nonveg'
+  const showPace   = data.primary_goal === 'weight_loss' || data.primary_goal === 'weight_gain'
+  const showFDays  = data.fasting_baseline === 'weekly_fasting'
+
+  const handleAgeChange = val => {
+    const auto = getAutoGoal(val)
+    onChange({ ...data, age: val, primary_goal: auto || data.primary_goal })
+  }
+
+  const addDislike = () => {
+    const t = dislikeInput.trim()
+    if (!t || data.ingredient_dislikes.length >= 5 || data.ingredient_dislikes.includes(t)) return
+    set('ingredient_dislikes', [...data.ingredient_dislikes, t])
+    setDislikeInput('')
+  }
+
+  const isValid = data.name && data.age && parseInt(data.age) > 0 && data.gender && data.activity_level && data.dietary_type && data.spice_tolerance
+
+  return (
+    <Shell currentStep={current} totalSteps={total}
+      title={`About ${totalMembers === 1 ? 'you' : `Member ${idx + 1}`}`}
+      subtitle={totalMembers > 1 ? `${idx + 1} of ${totalMembers} members` : 'Your personal health profile'}
+      onNext={onNext} onBack={onBack} nextDisabled={!isValid}
+      nextLabel={idx === totalMembers - 1 ? 'Review & Save →' : 'Next Member →'}>
+
+      <div className="space-y-5">
+        <TextInput label="Name" value={data.name} onChange={v => set('name', v)} placeholder="e.g. Rahul" />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <TextInput label="Age" type="number" value={data.age} onChange={handleAgeChange} placeholder="Years" />
+          <div>
+            <FieldLabel>Gender</FieldLabel>
+            <Chips multi={false} selected={data.gender} onChange={v => set('gender', v)}
+              options={[{ value: 'male', label: 'Male' }, { value: 'female', label: 'Female' }, { value: 'other', label: 'Other' }]} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <TextInput label="Height (cm)" type="number" value={data.height_cm} onChange={v => set('height_cm', v)} placeholder="e.g. 165" optional />
+          <TextInput label="Weight (kg)" type="number" value={data.weight_kg} onChange={v => set('weight_kg', v)} placeholder="e.g. 62" optional />
+        </div>
+
+        <Divider label="Goal & Activity" />
+
+        <div>
+          <FieldLabel>Activity level</FieldLabel>
+          <Chips multi={false} selected={data.activity_level} onChange={v => set('activity_level', v)}
+            options={[
+              { value: 'sedentary',         label: '🪑 Sedentary'   },
+              { value: 'lightly_active',    label: '🚶 Light'       },
+              { value: 'moderately_active', label: '🏃 Moderate'    },
+              { value: 'very_active',       label: '💪 Very Active' },
+            ]} />
+        </div>
+
+        {goalLocked ? (
+          <div className="px-4 py-3 bg-blue-50 rounded-xl text-sm text-blue-700">
+            🎯 Goal auto-set to <strong>{autoGoal === 'early_childhood_nutrition' ? 'Early Childhood Nutrition' : 'Healthy Growth & School Nutrition'}</strong> based on age.
+          </div>
+        ) : (
+          <div>
+            <FieldLabel>Primary goal</FieldLabel>
+            <Chips multi={false} selected={data.primary_goal} onChange={v => set('primary_goal', v)} options={goalOpts} />
+          </div>
+        )}
+
+        {showPace && (
+          <div>
+            <FieldLabel>Goal pace</FieldLabel>
+            <Chips multi={false} selected={data.goal_pace} onChange={v => set('goal_pace', v)}
+              options={[
+                { value: 'slow',     label: '🐢 Slow (0.25 kg/week)'    },
+                { value: 'moderate', label: '🚶 Moderate (0.5 kg/week)' },
+              ]} />
+          </div>
+        )}
+
+        {calories && (
+          <div className="flex items-center gap-3 px-4 py-3 bg-green-50 rounded-xl">
+            <span className="text-xl">🔥</span>
+            <div>
+              <p className="text-sm font-semibold text-green-800">{calories.toLocaleString()} kcal / day</p>
+              <p className="text-xs text-green-600">Estimated daily target (ICMR-NIN formula)</p>
+            </div>
+          </div>
+        )}
+
+        <Divider label="Health" />
+
+        <div>
+          <FieldLabel optional>Health conditions</FieldLabel>
+          <Chips multi={true} selected={data.health_conditions} onChange={v => set('health_conditions', v)} options={HEALTH_CONDITIONS} />
+        </div>
+
+        {/* ── Medications ────────────────────────────────────────── */}
+        <div className="mt-4">
+          <label className="block text-xs font-black text-slate-500 uppercase tracking-wider mb-1">
+            Active Medications &amp; Timing
+            <span className="ml-1 text-slate-400 font-normal normal-case">
+              (optional — include when taken, e.g. "Metformin with breakfast")
+            </span>
+          </label>
+          <textarea
+            rows={2}
+            placeholder='e.g. Metformin with breakfast, Iron supplement at night, Levothyroxine 30 min before breakfast'
+            value={data.medications || ''}
+            onChange={e => set('medications', e.target.value)}
+            className="w-full bg-white/60 border border-slate-200 rounded-2xl px-4 py-3 text-slate-800 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40 transition-all resize-none placeholder:text-slate-400"
+          />
+          <p className="mt-1 text-xs text-slate-400">
+            💊 The AI uses this to schedule meals around medication timing and avoid harmful food-drug combinations.
+          </p>
+        </div>
+
+        <Divider label="Diet & Preferences" />
+
+        <div>
+          <FieldLabel>Dietary type</FieldLabel>
+          <Chips multi={false} selected={data.dietary_type} onChange={v => set('dietary_type', v)}
+            options={[
+              { value: 'strictly_veg',      label: '🌿 Strictly Veg'         },
+              { value: 'jain_veg',          label: '🙏 Jain Veg'             },
+              { value: 'eggetarian',        label: '🥚 Eggetarian'           },
+              { value: 'non_veg',           label: '🍗 Non-Veg'              },
+              { value: 'occasional_nonveg', label: '🍽️ Occasional Non-Veg'   },
+            ]} />
+        </div>
+
+        {isOccNV && (
+          <>
+            <div>
+              <FieldLabel>Non-veg allowed on which days?</FieldLabel>
+              <Chips multi={true} selected={data.occasional_nonveg_days} onChange={v => set('occasional_nonveg_days', v)} options={DAYS} />
+            </div>
+            <div>
+              <FieldLabel>Which types?</FieldLabel>
+              <Chips multi={true} selected={data.occasional_nonveg_types} onChange={v => set('occasional_nonveg_types', v)} options={NONVEG_TYPES} />
+            </div>
+          </>
+        )}
+
+        <div>
+          <FieldLabel optional>Religious / cultural food rules</FieldLabel>
+          <Chips multi={false} selected={data.religious_cultural_rules} onChange={v => set('religious_cultural_rules', v)}
+            options={[
+              { value: 'none',       label: 'None'                           },
+              { value: 'no_beef',    label: '🐄 No Beef'                     },
+              { value: 'no_pork',    label: '🐷 No Pork'                     },
+              { value: 'sattvic',    label: '🌸 Sattvic (no onion/garlic)'   },
+              { value: 'jain_rules', label: '🙏 Jain Rules'                  },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel>Spice tolerance</FieldLabel>
+          <Chips multi={false} selected={data.spice_tolerance} onChange={v => set('spice_tolerance', v)}
+            options={[
+              { value: 'mild',   label: '🟡 Mild'   },
+              { value: 'medium', label: '🟠 Medium' },
+              { value: 'spicy',  label: '🔴 Spicy'  },
+            ]} />
+        </div>
+
+        <div>
+          <FieldLabel optional>Allergies</FieldLabel>
+          <Chips multi={true} selected={data.allergies} onChange={v => set('allergies', v)} options={ALLERGENS} />
+        </div>
+
+        <div>
+          <FieldLabel optional>
+            Ingredient dislikes&nbsp;
+            <span className="font-normal text-gray-400">({data.ingredient_dislikes.length}/5 added)</span>
+          </FieldLabel>
+          <div className="flex gap-2 mb-2">
+            <input type="text" value={dislikeInput}
+              onChange={e => setDislikeInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addDislike() } }}
+              placeholder="e.g. Karela, Brinjal..."
+              disabled={data.ingredient_dislikes.length >= 5}
+              className="flex-1 px-4 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-800 placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-green-400 disabled:bg-gray-50" />
+            <button type="button" onClick={addDislike}
+              disabled={!dislikeInput.trim() || data.ingredient_dislikes.length >= 5}
+              className="px-4 py-2.5 bg-green-600 hover:bg-green-700 disabled:bg-gray-100 disabled:text-gray-400 text-white rounded-xl text-sm font-medium transition">
+              + Add
+            </button>
+          </div>
+          {data.ingredient_dislikes.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {data.ingredient_dislikes.map(d => (
+                <span key={d} className="flex items-center gap-1.5 px-3 py-1 bg-red-50 text-red-700 rounded-full text-xs font-medium">
+                  {d}
+                  <button type="button" onClick={() => set('ingredient_dislikes', data.ingredient_dislikes.filter(x => x !== d))}
+                    className="hover:text-red-900 font-bold leading-none">×</button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <Divider label="Fasting" />
+
+        <div>
+          <FieldLabel optional>Fasting pattern</FieldLabel>
+          <Chips multi={false} selected={data.fasting_baseline} onChange={v => set('fasting_baseline', v)}
+            options={[
+              { value: 'no_fasting',     label: 'No Fasting'  },
+              { value: 'weekly_fasting', label: 'Weekly Fast' },
+            ]} />
+        </div>
+
+        {showFDays && (
+          <div>
+            <FieldLabel>Fasting days</FieldLabel>
+            <Chips multi={true} selected={data.fasting_days} onChange={v => set('fasting_days', v)} options={DAYS} />
+          </div>
+        )}
+
+        <Toggle label="Ekadashi fasting" description="Bi-monthly fast on the 11th lunar day"
+          value={data.ekadashi} onChange={v => set('ekadashi', v)} />
+
+        <Toggle label="Festival fasting alerts" description="App auto-detects upcoming Hindu/Jain/Muslim festival fasts"
+          value={data.festival_fasting_alerts} onChange={v => set('festival_fasting_alerts', v)} />
+
+        <Divider label="Tiffin" />
+
+        <div>
+          <FieldLabel optional>Lunchbox / tiffin needed?</FieldLabel>
+          <Chips multi={false} selected={data.tiffin_needed} onChange={v => set('tiffin_needed', v)}
+            options={[
+              { value: 'no',     label: '✗ None'           },
+              { value: 'school', label: '🎒 School Tiffin' },
+              { value: 'office', label: '💼 Office Tiffin' },
+            ]} />
+        </div>
+      </div>
+    </Shell>
+  )
+}
+
+// ─── FINAL STEP: REVIEW & SAVE ────────────────────────────────────────────────
+
+function StepReview({ family, members, onBack, onSave, saving, error, current, total }) {
+  const goalLabel = v => v ? v.replace(/_/g, ' ') : '—'
+
+  return (
+    <Shell currentStep={current} totalSteps={total} title="Ready to save ✅"
+      subtitle="Your family profile will be created. You can edit everything later."
+      onNext={onSave} onBack={onBack}
+      nextLabel={saving ? 'Creating profile...' : '🎉 Create My Profile'}
+      loading={saving}>
+
+      {error && (
+        <div className="mb-5 p-3.5 bg-red-50 border border-red-100 rounded-xl text-red-600 text-sm flex gap-2">
+          <span>⚠️</span><span>{error}</span>
+        </div>
+      )}
+
+      <div className="bg-slate-50 rounded-2xl p-5 mb-4">
+        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Household</p>
+        <div className="space-y-1.5 text-sm text-slate-700">
+          <p>📍 {family.state_region || '—'}</p>
+          <p>🍽️ {goalLabel(family.household_dietary_baseline)}</p>
+          <p>🕐 {goalLabel(family.meals_per_day)}</p>
+          <p>👨‍🍳 {goalLabel(family.cooking_skill_level)}</p>
+          {family.appliances.length > 0 && (
+            <p>🔧 {family.appliances.map(a => a.replace(/_/g, ' ')).join(', ')}</p>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {members.map((m, i) => {
+          const cal = calcCalories(m)
+          return (
+            <div key={i} className="bg-slate-50 rounded-2xl p-5">
+              <div className="flex items-center justify-between mb-2">
+                <p className="font-semibold text-gray-800">{m.name || `Member ${i + 1}`}</p>
+                <span className="text-xs text-gray-400 bg-white px-2.5 py-0.5 rounded-full border border-gray-100">
+                  {m.age}y · {m.gender}
+                </span>
+              </div>
+              <div className="space-y-1 text-sm text-slate-500">
+                {m.primary_goal && <p>🎯 {goalLabel(m.primary_goal)}</p>}
+                {m.dietary_type && <p>🍱 {goalLabel(m.dietary_type)}</p>}
+                {m.health_conditions.length > 0 && <p>💊 {m.health_conditions.map(c => goalLabel(c)).join(', ')}</p>}
+                {m.allergies.length > 0 && <p>⚠️ Allergies: {m.allergies.join(', ')}</p>}
+                {cal && <p className="text-green-700 font-medium">🔥 ~{cal.toLocaleString()} kcal / day</p>}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </Shell>
+  )
+}
+
+// ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
+
+export default function FamilySetup() {
+  const { user } = useAuth()
+  const navigate  = useNavigate()
+
+  // ── NEW: mode selection state ──
+  const [mode, setMode] = useState(null) // null | 'form' | 'ai'
+
+  const [step,        setStep]        = useState(0)
+  const [memberCount, setMemberCount] = useState(0)
+  const [family,      setFamily]      = useState({
+    state_region: '', language_preference: 'English',
+    household_dietary_baseline: '', meals_per_day: '',
+    cooking_skill_level: '', appliances: [],
+  })
+  const [members,   setMembers]   = useState([])
+  const [saving,    setSaving]    = useState(false)
+  const [saveError, setSaveError] = useState('')
+
+  // If profile is already done, skip straight to dashboard
+  useEffect(() => {
+    if (user?.user_metadata?.profile_complete === true) {
+      navigate('/dashboard', { replace: true })
+    }
+  }, [user, navigate])
+
+  const totalSteps = memberCount + 4 // welcome + family + appliances + N members + review
+
+  const handleCountChange = n => {
+    setMemberCount(n)
+    setMembers(Array.from({ length: n }, makeMember))
+  }
+
+  const updateMember = (i, updated) => {
+    const next = [...members]
+    next[i] = updated
+    setMembers(next)
+  }
+
+  // ── NEW: called when AI chat has extracted a complete profile ──
+  const handleAIProfileComplete = (profileData) => {
+    const n = profileData.members?.length || 0
+    if (n === 0) return // safety check
+
+    setMemberCount(n)
+    setFamily({
+      state_region:               profileData.family?.state_region || '',
+      language_preference:        profileData.family?.language_preference || 'English',
+      household_dietary_baseline: profileData.family?.household_dietary_baseline || '',
+      meals_per_day:              profileData.family?.meals_per_day || '',
+      cooking_skill_level:        profileData.family?.cooking_skill_level || '',
+      appliances:                 Array.isArray(profileData.family?.appliances) ? profileData.family.appliances : [],
+    })
+    // Merge AI data with default member structure so all fields are guaranteed to exist
+    setMembers(profileData.members.map(m => ({ ...makeMember(), ...m })))
+    setStep(3 + n) // jump directly to review step
+    setMode('form')
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    setSaveError('')
+    try {
+      const { data: fam, error: e1 } = await supabase
+        .from('families')
+        .insert({
+          user_id:                    user.id,
+          state_region:               family.state_region,
+          language_preference:        family.language_preference,
+          household_dietary_baseline: family.household_dietary_baseline,
+          meals_per_day:              family.meals_per_day,
+          cooking_skill_level:        family.cooking_skill_level,
+          appliances:                 family.appliances,
+        })
+        .select()
+        .single()
+      if (e1) throw e1
+
+      const payload = members.map(m => ({
+        family_id:               fam.id,
+        name:                    m.name,
+        age:                     parseInt(m.age),
+        gender:                  m.gender,
+        height_cm:               m.height_cm ? parseFloat(m.height_cm) : null,
+        weight_kg:               m.weight_kg ? parseFloat(m.weight_kg) : null,
+        activity_level:          m.activity_level,
+        primary_goal:            m.primary_goal || getAutoGoal(m.age) || 'no_goal',
+        goal_pace:               m.goal_pace || null,
+        health_conditions:       m.health_conditions,
+        dietary_type:            m.dietary_type,
+        occasional_nonveg_days:  m.occasional_nonveg_days,
+        occasional_nonveg_types: m.occasional_nonveg_types,
+        religious_cultural_rules: m.religious_cultural_rules,
+        spice_tolerance:         m.spice_tolerance,
+        allergies:               m.allergies,
+        ingredient_dislikes:     m.ingredient_dislikes,
+        fasting_baseline:        m.fasting_baseline,
+        fasting_days:            m.fasting_days,
+        ekadashi:                m.ekadashi,
+        festival_fasting_alerts: m.festival_fasting_alerts,
+        tiffin_needed:           m.tiffin_needed,
+        daily_calorie_target:    calcCalories(m),
+        medications:             (m.medications || '').trim(),
+      }))
+
+      const { error: e2 } = await supabase.from('family_members').insert(payload)
+      if (e2) throw e2
+
+      const { error: e3 } = await supabase.auth.updateUser({ data: { profile_complete: true } })
+      if (e3) throw e3
+
+      navigate('/dashboard')
+    } catch (err) {
+      setSaveError(err.message || 'Something went wrong. Please try again.')
+      setSaving(false)
+    }
+  }
+
+  // ── Render logic ──────────────────────────────────────────────────────────
+
+  // NEW: Show mode selection first
+  if (mode === null) return (
+    <ModeSelect
+      onSelectForm={() => setMode('form')}
+      onSelectAI={() => setMode('ai')}
+    />
+  )
+
+  // NEW: Show AI chat interface
+  if (mode === 'ai') return (
+    <AIProfileChat
+      onProfileExtracted={handleAIProfileComplete}
+      onSwitchToForm={() => setMode('form')}
+    />
+  )
+
+  // ── Existing form wizard steps (unchanged) ────────────────────────────────
+
+  if (step === 0) return (
+    <StepWelcome count={memberCount} onCountChange={handleCountChange}
+      onNext={() => setStep(1)} onBack={() => setMode(null)} total={totalSteps} />
+  )
+
+  if (step === 1) return (
+    <StepFamilyBasics data={family} onChange={setFamily}
+      onNext={() => setStep(2)} onBack={() => setStep(0)} total={totalSteps} />
+  )
+
+  if (step === 2) return (
+    <StepAppliances data={family} onChange={setFamily}
+      onNext={() => setStep(3)} onBack={() => setStep(1)}
+      current={3} total={totalSteps} />
+  )
+
+  if (step >= 3 && step < 3 + memberCount) {
+    const idx = step - 3
+    return (
+      <StepMember key={`m-${idx}`}
+        idx={idx} data={members[idx]}
+        onChange={updated => updateMember(idx, updated)}
+        onNext={() => setStep(step + 1)}
+        onBack={() => setStep(step - 1)}
+        totalMembers={memberCount}
+        current={step + 1} total={totalSteps} />
+    )
+  }
+
+  return (
+    <StepReview family={family} members={members}
+      onBack={() => setStep(step - 1)}
+      onSave={handleSave} saving={saving} error={saveError}
+      current={totalSteps} total={totalSteps} />
+  )
+}
+
+=== END: src/pages/FamilySetup.jsx ===
+
+=== SECTION: PROJECT STRUCTURE ===
+./dist/assets/index-B-9DeAto.js
+./.local/skills/artifacts/artifacts/expo/files/babel.config.js
+./.local/skills/artifacts/artifacts/expo/files/metro.config.js
+./.local/skills/artifacts/artifacts/expo/files/scripts/build.js
+./.local/skills/artifacts/artifacts/expo/files/server/serve.js
+./.local/skills/artifacts/bootstrap.js
+./.local/skills/artifacts/bootstrap-legacy.js
+./server/engine/budgetEngine.js
+./server/engine/calorieCalculator.js
+./server/engine/conflictEngine.js
+./server/engine/conflict.js
+./server/engine/harmonyScore.js
+./server/engine/icmrConstants.js
+./server/engine/icmrFileReader.js
+./server/engine/medicationRules.js
+./server/engine/obmp.js
+./server/index.js
+./server/routes/mealGen.js
+./server/routes/testEngine.js
+./src/App.jsx
+./src/components/AIProfileChat.jsx
+./src/components/AuthLayout.jsx
+./src/components/FormField.jsx
+./src/components/ProtectedRoute.jsx
+./src/contexts/AuthContext.jsx
+./src/lib/supabase.js
+./src/main.jsx
+./src/pages/ComingSoon.jsx
+./src/pages/Dashboard.jsx
+./src/pages/FamilySetup.jsx
+./src/pages/LoginPage.jsx
+./src/pages/MealPlanPage.jsx
+./src/pages/OBMPTestPage.jsx
+./src/pages/RegisterPage.jsx
+./vite.config.js
+=== END: PROJECT STRUCTURE ===
+
+=== SECTION: PACKAGE JSON ===
+{
+  "name": "nutrinext",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently \"vite\" \"node server/index.js\"",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.1"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.101.1",
+    "@tailwindcss/vite": "^4.2.2",
+    "@vitejs/plugin-react": "^6.0.1",
+    "autoprefixer": "^10.4.27",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.1",
+    "express": "^5.2.1",
+    "form-data": "^4.0.5",
+    "lucide-react": "^1.7.0",
+    "multer": "^2.1.1",
+    "node-fetch": "^2.7.0",
+    "postcss": "^8.5.8",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "react-router-dom": "^7.14.0",
+    "tailwindcss": "^4.2.2"
+  }
+}
+=== END: PACKAGE JSON ===
+
+=== SECTION: ENV VARIABLES PRESENT ===
+VITE_SUPABASE_URL
+VITE_SUPABASE_ANON_KEY
+SUPABASE_SERVICE_KEY
+SARVAM_API_KEY
+GEMINI_API_KEY
+=== END: ENV VARIABLES PRESENT ===
