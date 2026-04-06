@@ -51,13 +51,29 @@ const ACTIVITY_MAP = {
  * Look up ICMR daily calorie target for a family member.
  * Returns { kcal, proteinG } — the ICMR-NIN recommended daily values.
  */
+const PREGNANCY_LACTATION_ROWS = {
+  pregnant_t1:    { kcal: 2020, proteinG: 72  },
+  pregnant_t2:    { kcal: 2370, proteinG: 95  },
+  pregnant_t3:    { kcal: 2620, proteinG: 95  },
+  pregnant:       { kcal: 2370, proteinG: 95  },
+  lactating_0_6m: { kcal: 2245, proteinG: 77  },
+  lactating:      { kcal: 2245, proteinG: 77  },
+  lactating_6_12m:{ kcal: 2070, proteinG: 68  },
+};
+
 function getICMRCalorieTarget(member) {
   const age      = parseInt(member.age) || 25;
   const gender   = (member.gender || 'male').toLowerCase();
   const activity = ACTIVITY_MAP[member.activity_level] || 'moderate';
   const weight   = parseFloat(member.weight_kg) || null;
+  const conds    = member.health_conditions || [];
 
-  // First pass: exact match on age range + gender + activity
+  for (const key of Object.keys(PREGNANCY_LACTATION_ROWS)) {
+    if (conds.includes(key)) {
+      return { ...PREGNANCY_LACTATION_ROWS[key] };
+    }
+  }
+
   let row = ICMR_CALORIE_TABLE.find(r => {
     const ageMatch    = age >= r.ageMin && age <= r.ageMax;
     const genderMatch = r.gender === 'both' || r.gender === gender;
@@ -65,7 +81,6 @@ function getICMRCalorieTarget(member) {
     return ageMatch && genderMatch && actMatch;
   });
 
-  // Fallback: match age + gender only (ignore activity)
   if (!row) {
     row = ICMR_CALORIE_TABLE.find(r =>
       age >= r.ageMin && age <= r.ageMax &&
@@ -73,7 +88,7 @@ function getICMRCalorieTarget(member) {
     );
   }
 
-  if (!row) return { kcal: 2000, proteinG: 60 }; // safe default
+  if (!row) return { kcal: 2000, proteinG: 60 };
 
   if (row.perKg) {
     const bw = weight || row.refWeightKg || 7;
