@@ -5,6 +5,7 @@ import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
 import Dashboard from './pages/Dashboard'
 import FamilySetup from './pages/FamilySetup'
+import MealPlanPage from './pages/MealPlanPage'
 
 export default function App() {
   return (
@@ -27,6 +28,15 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <FamilySetup />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/meal-plan"
+            element={
+              <ProtectedRoute>
+                <MealPlanPage />
               </ProtectedRoute>
             }
           />

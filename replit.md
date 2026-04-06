@@ -73,7 +73,16 @@ age<5=Baby, age<18=GraduationCap, age>=60=Heart, default=User
 ## Project Structure
 ```
 server/
-└── index.js                     # Express API (STT, TTS, AI profile chat)
+├── index.js                     # Express API (STT, TTS, AI profile chat, meal-gen routes)
+├── engine/
+│   ├── icmrConstants.js         # ICMR-NIN calorie/protein RDA, GI table, clinical rules, macro targets
+│   ├── medicationRules.js       # 12 medication interaction rules (metformin, levothyroxine, insulin, etc.)
+│   ├── conflict.js              # 5-level conflict detection (allergy→religious→clinical→age→goals)
+│   ├── obmp.js                  # One Base Many Plates — per-member plate modifications
+│   ├── budgetEngine.js          # Regional food cost baselines + budget splitting (staples/perishables/buffer)
+│   └── harmonyScore.js          # Family dietary harmony scoring (0-100)
+├── routes/
+│   └── mealGen.js               # Meal plan generation API (3 Gemini calls: staples, meals, buffer)
 src/
 ├── lib/
 │   └── supabase.js              # Supabase client initialisation
@@ -88,7 +97,8 @@ src/
 │   ├── LoginPage.jsx            # Login — uses AuthLayout + FormField
 │   ├── RegisterPage.jsx         # Register — uses AuthLayout + FormField
 │   ├── Dashboard.jsx            # Full dashboard (HarmonyRing, MemberCards, QuickActions, BottomNav)
-│   └── FamilySetup.jsx          # ModeSelect + AI chat + form wizard (protected)
+│   ├── FamilySetup.jsx          # ModeSelect + AI chat + form wizard (protected)
+│   └── MealPlanPage.jsx         # Weekly meal plan generation (context form → progress → results)
 ├── App.jsx                      # BrowserRouter + route definitions
 ├── main.jsx                     # React entry point
 └── index.css                    # Tailwind v4 @import
@@ -101,6 +111,8 @@ src/
   - `POST /api/voice/stt` — Sarvam AI speech-to-text (multipart audio upload)
   - `POST /api/voice/tts` — Sarvam AI text-to-speech
   - `POST /api/ai/profile-chat` — Gemini 2.5 Pro AI profile chat
+  - `POST /api/meal-gen/generate` — Start async meal plan generation (returns jobId)
+  - `GET /api/meal-gen/status/:jobId` — Poll generation progress/result
 - **concurrently** runs both Vite + Express via single `npm run dev`
 
 ## Environment Variables (Replit Secrets)
@@ -118,6 +130,7 @@ src/
 | `/register` | Public | RegisterPage |
 | `/dashboard` | Protected | Dashboard |
 | `/family-setup` | Protected | FamilySetup (ModeSelect → AI Chat or Form Wizard) |
+| `/meal-plan` | Protected | MealPlanPage (context → generate → results) |
 | `/` & `/*` | — | Redirect to `/login` |
 
 ## Family Setup Flow

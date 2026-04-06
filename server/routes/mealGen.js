@@ -1,0 +1,356 @@
+'use strict';
+const express  = require('express');
+const router   = express.Router();
+const fetch    = require('node-fetch');
+const { parseMedications, generateMedicationDirectives } = require('../engine/medicationRules');
+const { detectConflicts }        = require('../engine/conflict');
+const { computeMemberModifiers } = require('../engine/obmp');
+const { splitBudget }            = require('../engine/budgetEngine');
+const { calculateHarmonyScore }  = require('../engine/harmonyScore');
+const { getICMRCalorieTarget, ICMR_MACRO_TARGETS } = require('../engine/icmrConstants');
+
+const jobs = new Map();
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+
+async function callGemini(prompt, apiKey, maxTokens = 8192) {
+  const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.7, maxOutputTokens: maxTokens },
+    }),
+  });
+  const data = await res.json();
+  if (!data.candidates?.[0]) throw new Error('Gemini returned no candidates: ' + JSON.stringify(data).slice(0, 200));
+  let text = data.candidates[0].content.parts[0].text || '';
+  text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+  try { return JSON.parse(text); } catch (e) {
+    const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+    if (last > 0) { try { return JSON.parse(text.slice(0, last + 1)); } catch (_) {} }
+    throw new Error('Failed to parse Gemini JSON: ' + text.slice(0, 300));
+  }
+}
+
+// POST /api/meal-gen/generate
+router.post('/generate', async (req, res) => {
+  const { family, members, weeklyContext, memberContexts, budget, weekStart } = req.body;
+  if (!family || !members?.length || !weeklyContext || !budget) {
+    return res.status(400).json({ error: 'Missing required fields: family, members, weeklyContext, budget' });
+  }
+  const jobId = `job_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
+  jobs.set(jobId, { status: 'running', progress: 5, message: 'Starting generation...', result: null, error: null });
+  runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart }).catch(err => {
+    console.error('[MealGen] Fatal error:', err);
+    jobs.set(jobId, { status: 'error', progress: 0, message: err.message, result: null, error: err.message });
+  });
+  res.json({ jobId });
+});
+
+// GET /api/meal-gen/status/:jobId
+router.get('/status/:jobId', (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+  res.json(job);
+});
+
+async function runGeneration(jobId, { family, members, weeklyContext, memberContexts, budget, weekStart }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY is not set in .env');
+
+  const update = (progress, message) =>
+    jobs.set(jobId, { ...jobs.get(jobId), progress, message });
+
+  // ── PHASE 1: DETERMINISTIC ENGINE ────────────────────────────────────────────
+  update(15, 'Running conflict detection engine...');
+  const { conflicts, hardConstraints } = detectConflicts(family, members);
+
+  update(25, 'Calculating medication absorption windows...');
+  const membersWithMeds = members.map(m => {
+    const ctx = memberContexts.find(c => c.member_id === m.id) || {};
+    return { memberName: m.name, medications: parseMedications(ctx.active_medications || '') };
+  }).filter(m => m.medications.length > 0);
+  const medicationDirectives = generateMedicationDirectives(membersWithMeds);
+
+  update(30, 'Computing One Base, Many Plates plate modifiers...');
+  const memberModifiers = computeMemberModifiers(members);
+
+  update(35, 'Computing ICMR calorie targets per member...');
+  // KEY ICMR INTEGRATION: compute each member's ICMR-NIN RDA calorie target
+  const memberCalorieTargets = {};
+  for (const m of members) {
+    const icmrTarget = getICMRCalorieTarget(m);
+    // Use Supabase-stored daily_calorie_target if available (calculated during profile setup),
+    // otherwise fall back to ICMR lookup
+    memberCalorieTargets[m.name] = {
+      kcal:      m.daily_calorie_target || icmrTarget.kcal,
+      proteinG:  icmrTarget.proteinG,
+      source:    m.daily_calorie_target ? 'profile_calculated' : 'icmr_rda_lookup',
+    };
+  }
+
+  update(38, 'Calculating Harmony Score...');
+  const harmonyScore = calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers);
+
+  // Fasting context
+  const fastingLines = [];
+  for (const ctx of memberContexts) {
+    const days = ctx.fasting_days_this_week || [];
+    if (days.length) fastingLines.push(`${ctx.member_name} fasting on: ${days.join(', ')}`);
+    if (ctx.ekadashi_this_week) fastingLines.push(`${ctx.member_name} observes Ekadashi this week`);
+    if (ctx.festival_fast_this_week) fastingLines.push(`${ctx.member_name} has a festival fast this week`);
+  }
+
+  // Fasting pre-loading rule (ICMR nutrition pre-loading)
+  const fastingPreloadLines = [];
+  for (const ctx of memberContexts) {
+    const fastDays = ctx.fasting_days_this_week || [];
+    if (fastDays.length > 0) {
+      // Pre-load iron/B12 on days before fasting days
+      fastingPreloadLines.push(
+        `FASTING PRE-LOAD (ICMR): ${ctx.member_name} fasts on ${fastDays.join('/')}. ` +
+        `On the day(s) BEFORE each fasting day, increase ${ctx.member_name}'s iron-rich foods ` +
+        `(GLVs 8.07mg/100g, pulses 6.25mg/100g per ICMR Table 1.5) and B12 sources (eggs/dairy) ` +
+        `to compensate for the coming fast-day nutrition gap.`
+      );
+    }
+  }
+
+  // Member summaries — now including ICMR calorie targets
+  const memberSummaries = members.map(m => {
+    const ctx   = memberContexts.find(c => c.member_id === m.id) || {};
+    const mods  = memberModifiers[m.name] || {};
+    const cals  = memberCalorieTargets[m.name];
+    return (
+      `• ${m.name} (${m.age}y ${m.gender}): ` +
+      `diet=${m.dietary_type || 'mixed'}, ` +
+      `goal=${ctx.current_goal_override || m.primary_goal || 'maintain'}, ` +
+      `ICMR_daily_kcal=${cals.kcal}, ICMR_daily_protein=${cals.proteinG}g, ` +
+      `conditions=${(m.health_conditions || []).join('+') || 'none'}, ` +
+      `spice=${m.spice_tolerance || 'medium'}, ` +
+      `feeling="${ctx.feeling_this_week || 'normal'}", ` +
+      `meds="${ctx.active_medications || 'none'}", ` +
+      `pull-before="${mods.pullBefore || 'not required'}", ` +
+      `add="${(mods.additives || []).join('; ') || 'none'}", ` +
+      `withhold="${(mods.withheld || []).join(', ') || 'nothing'}"`
+    );
+  }).join('\n');
+
+  // Week dates
+  const startDate = weekStart ? new Date(weekStart) : getNextMonday();
+  const weekDays  = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const weekDates = weekDays.map((day, i) => {
+    const d = new Date(startDate);
+    d.setDate(d.getDate() + i);
+    return { day, date: d.toISOString().split('T')[0] };
+  });
+
+  // Budget split
+  const now = new Date();
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const split = splitBudget(
+    budget.total_monthly_budget || budget.totalMonthlyBudget,
+    daysInMonth,
+    weeklyContext.eating_out || 'none'
+  );
+  const weeklyBudget = weeklyContext.weekly_budget_override || split.weeklyPerishable;
+
+  const constraintBlock = hardConstraints.length
+    ? hardConstraints.map((c, i) => `${i + 1}. ${c}`).join('\n')
+    : 'No special constraints.';
+
+  const medBlock = medicationDirectives.length
+    ? medicationDirectives.join('\n')
+    : 'No medications this week.';
+
+  const fastingBlock = fastingLines.length ? fastingLines.join('\n') : 'No fasting this week.';
+
+  const fastingPreloadBlock = fastingPreloadLines.length
+    ? fastingPreloadLines.join('\n')
+    : 'No fasting pre-loading required.';
+
+  // ICMR macro context for Gemini
+  const icmrMacroContext =
+    `ICMR-NIN MACRO TARGETS (apply to all meals): ` +
+    `Carbs ${ICMR_MACRO_TARGETS.carbsPercentMin}–${ICMR_MACRO_TARGETS.carbsPercentMax}% of energy | ` +
+    `Protein ${ICMR_MACRO_TARGETS.proteinPercentMin}–${ICMR_MACRO_TARGETS.proteinPercentMax}% | ` +
+    `Fat ${ICMR_MACRO_TARGETS.fatPercentMin}–${ICMR_MACRO_TARGETS.fatPercentMax}% | ` +
+    `Fibre ${ICMR_MACRO_TARGETS.fibreGPer1000Kcal}g/1000 kcal | ` +
+    `Added sugar <${ICMR_MACRO_TARGETS.maxAddedSugarPercentEnergy}% of energy | ` +
+    `Millets ${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_min}–${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_max}% of cereal weight | ` +
+    `Cereal:Pulse ratio ${ICMR_MACRO_TARGETS.cerealPulseRatioRecommended}`;
+
+  // ── PHASE 2: GEMINI CALL 1 — STAPLES ────────────────────────────────────────
+  update(45, `Generating monthly staples list within ₹${split.staples}...`);
+
+  const staplesPrompt =
+    `You are a precise Indian grocery planner. Generate a monthly staples list.\n\n` +
+    `FAMILY SIZE: ${members.length} members\n` +
+    `STAPLES BUDGET: ₹${split.staples} (bulk dry goods bought once a month)\n` +
+    `DIETARY BASELINE: ${[...new Set(members.map(m => m.dietary_type || 'mixed'))].join(', ')}\n` +
+    `HEALTH CONDITIONS: ${[...new Set(members.flatMap(m => m.health_conditions || []).filter(Boolean))].join(', ') || 'none'}\n\n` +
+    `ICMR GUIDELINES: Include millets (jowar/bajra/ragi) as 20–30% of cereal weight per ICMR. ` +
+    `Cereal:pulse ratio 3:1 per ICMR Guideline 8. ` +
+    `If any diabetic member: ensure low-GI cereals (oats, barley, millets) in staples.\n\n` +
+    `Include: atta, rice, dal varieties, millets, cooking oil, spices, salt, sugar, dry masalas. ` +
+    `DO NOT include fresh vegetables or fruits.\n\n` +
+    `Return ONLY valid JSON, no markdown, no explanation:\n` +
+    `{"items":[{"name":"Whole Wheat Atta","quantity":"10 kg","estimatedCost":450,"category":"grains"},` +
+    `{"name":"Toor Dal","quantity":"2 kg","estimatedCost":180,"category":"pulses"},` +
+    `{"name":"Jowar","quantity":"2 kg","estimatedCost":120,"category":"millets"}],"totalCost":750}`;
+
+  let staplesResult;
+  try {
+    staplesResult = await callGemini(staplesPrompt, apiKey, 2048);
+  } catch (e) {
+    console.warn('[MealGen] Staples fallback:', e.message);
+    staplesResult = {
+      items: [
+        { name:'Whole Wheat Atta', quantity:'10 kg', estimatedCost:450, category:'grains' },
+        { name:'Basmati Rice',     quantity:'5 kg',  estimatedCost:350, category:'grains' },
+        { name:'Jowar',            quantity:'2 kg',  estimatedCost:120, category:'millets' },
+        { name:'Toor Dal',         quantity:'2 kg',  estimatedCost:180, category:'pulses' },
+      ],
+      totalCost: split.staples,
+    };
+  }
+
+  // ── PHASE 2: GEMINI CALL 2 — WEEKLY MEAL PLAN ───────────────────────────────
+  update(60, 'Building 21 personalised meals with ICMR-calibrated plate-level instructions...');
+
+  const mealPlanPrompt =
+    `You are an elite Indian family nutritionist trained on ICMR-NIN Dietary Guidelines 2024. ` +
+    `Generate a precise 7-day meal plan using evidence-based nutrition science.\n\n` +
+    `WEEK: ${weekDates.map(d => `${d.day} ${d.date}`).join(' | ')}\n` +
+    `FAMILY: ${members.length} members from ${family.state_region || 'India'}\n` +
+    `WEEKLY PERISHABLE BUDGET: ₹${weeklyBudget}\n` +
+    `WEEKDAY COOKING TIME: ${weeklyContext.weekday_cooking_time || 'no_limit'}\n` +
+    `WEEKEND COOKING: ${weeklyContext.weekend_cooking_time || 'no_preference'}\n` +
+    `EATING OUT: ${weeklyContext.eating_out || 'none'}\n` +
+    `MEALS PER DAY: ${family.meals_per_day || '3_meals'}\n\n` +
+    `SPECIAL REQUEST (HIGHEST PRIORITY — override recipe defaults):\n` +
+    `${weeklyContext.special_request || 'None'}\n\n` +
+    `FAMILY MEMBERS (includes ICMR-NIN daily calorie + protein targets per member):\n` +
+    `${memberSummaries}\n\n` +
+    `===ICMR-NIN MACRO NUTRITION TARGETS===\n` +
+    `${icmrMacroContext}\n\n` +
+    `===ABSOLUTE CLINICAL SAFETY CONSTRAINTS — NEVER VIOLATE ANY===\n` +
+    `${constraintBlock}\n\n` +
+    `===MEDICATION ABSORPTION WINDOWS — DETERMINISTIC, NEVER VIOLATE===\n` +
+    `${medBlock}\n\n` +
+    `===FASTING SCHEDULE THIS WEEK===\n` +
+    `${fastingBlock}\n\n` +
+    `===FASTING PRE-LOADING (ICMR nutrition pre-load before fast days)===\n` +
+    `${fastingPreloadBlock}\n\n` +
+    `===ONE BASE, MANY PLATES RULE===\n` +
+    `For each meal: generate ONE base dish for the whole family. ` +
+    `Then specify per-member modifications in memberPlates using the pre-computed plate modifiers above ` +
+    `(pull-before, additives, withheld). You only choose the recipe — clinical logic is pre-computed.\n\n` +
+    `===ICMR GI GUIDANCE===\n` +
+    `Actual measured GI values (ICMR Annexure III DGI_2024): Rice=78 (HIGH), Plain dosa=79 (HIGH), ` +
+    `Wheat chapati=62 (MEDIUM), Idli+sambar=69 (MEDIUM), Toor dal=43 (LOW), Moong dal=42 (LOW), ` +
+    `Chana=38 (LOW), Vada+sambar=37 (LOW). For diabetic members: prefer LOW GI bases.\n\n` +
+    `===OUTPUT FORMAT — RETURN ONLY THIS VALID JSON, NO MARKDOWN===\n` +
+    `{\n` +
+    `  "days": [\n` +
+    `    {\n` +
+    `      "dayName": "Monday",\n` +
+    `      "date": "2026-04-07",\n` +
+    `      "meals": {\n` +
+    `        "breakfast": {\n` +
+    `          "recipeName": "Oats Upma",\n` +
+    `          "estimatedCost": 40,\n` +
+    `          "prepTimeMin": 20,\n` +
+    `          "icmrGI": "low",\n` +
+    `          "memberPlates": {\n` +
+    `            "MemberName": {\n` +
+    `              "portionNote": "1 bowl",\n` +
+    `              "modifications": ["no sugar","add flaxseed"],\n` +
+    `              "additives": ["lemon wedge"],\n` +
+    `              "pullBefore": "",\n` +
+    `              "clinicalWarning": ""\n` +
+    `            }\n` +
+    `          }\n` +
+    `        },\n` +
+    `        "lunch":  { "recipeName": "...", "estimatedCost": 0, "prepTimeMin": 0, "icmrGI": "medium", "memberPlates": {} },\n` +
+    `        "dinner": { "recipeName": "...", "estimatedCost": 0, "prepTimeMin": 0, "icmrGI": "low", "memberPlates": {} }\n` +
+    `      },\n` +
+    `      "fastingMembers": [],\n` +
+    `      "fastingMealSuggestion": ""\n` +
+    `    }\n` +
+    `  ],\n` +
+    `  "conflictsResolved": ["Diabetic member gets low-GI oats upma instead of plain dosa (GI reduced from 79 to 40)"],\n` +
+    `  "nutritionalSummary": {\n` +
+    `    "weeklyHighlights": ["Good iron coverage Mon-Wed via rajma+lemon pairing"],\n` +
+    `    "warnings": []\n` +
+    `  }\n` +
+    `}`;
+
+  let mealPlanResult;
+  try {
+    mealPlanResult = await callGemini(mealPlanPrompt, apiKey, 8192);
+  } catch (e) {
+    throw new Error('Meal plan generation failed: ' + e.message);
+  }
+
+  // ── PHASE 2: GEMINI CALL 3 — BUFFER ─────────────────────────────────────────
+  update(82, 'Optimising ICMR nutritional buffer for dry fruits and seasonal produce...');
+
+  const bufferPrompt =
+    `Generate a monthly Indian dry fruits and seasonal fruits recommendation.\n` +
+    `BUFFER BUDGET: ₹${split.buffer}\n` +
+    `MEMBERS: ${members.map(m => `${m.name}(${m.age}y,${(m.health_conditions||[]).join(',') || 'healthy'})`).join('; ')}\n` +
+    `ICMR GUIDANCE: Include almonds (vitamin E), walnuts (ALA n-3 PUFA per ICMR Guideline 7), ` +
+    `dates (iron 6.58mg/100g per ICMR Table 1.5 nuts category). ` +
+    `For diabetic members prefer low-GI fruits (apple, guava). ` +
+    `Seasonal Indian fruits for maximum cost-benefit.\n` +
+    `Return ONLY valid JSON no markdown:\n` +
+    `{"dryFruits":[{"name":"Almonds","quantity":"200g","estimatedCost":140,"benefit":"Vitamin E, good fats (ICMR Guideline 7)"}],` +
+    `"seasonalFruits":[{"name":"Papaya","weeklyBudget":60,"benefit":"Digestive aid, vitamin C for iron absorption"}],` +
+    `"totalDryFruitCost":140,"weeklyFruitBudget":80}`;
+
+  let bufferResult;
+  try {
+    bufferResult = await callGemini(bufferPrompt, apiKey, 2048);
+  } catch (e) {
+    bufferResult = {
+      dryFruits: [
+        { name:'Almonds', quantity:'200g', estimatedCost: Math.round(split.buffer * 0.4), benefit:'Vitamin E, ALA (ICMR)' },
+        { name:'Dates',   quantity:'200g', estimatedCost: Math.round(split.buffer * 0.3), benefit:'Iron 6.58mg/100g (ICMR)' },
+      ],
+      seasonalFruits: [],
+      totalDryFruitCost: Math.round(split.buffer * 0.7),
+      weeklyFruitBudget: Math.round(split.buffer * 0.3),
+    };
+  }
+
+  update(95, 'Finalising plan and saving...');
+
+  const result = {
+    mealPlan: {
+      days:              mealPlanResult.days || [],
+      conflictsResolved: mealPlanResult.conflictsResolved || [],
+      nutritionalSummary: mealPlanResult.nutritionalSummary || {},
+    },
+    harmonyScore,
+    conflicts,
+    memberCalorieTargets,
+    staplesItems: staplesResult.items || [],
+    bufferItems: [
+      ...(bufferResult.dryFruits || []),
+      ...(bufferResult.seasonalFruits || []).map(f => ({ ...f, estimatedCost: f.weeklyBudget || 0, category: 'fruits' })),
+    ],
+  };
+
+  jobs.set(jobId, { status: 'done', progress: 100, message: 'Plan ready!', result, error: null });
+}
+
+function getNextMonday() {
+  const d = new Date();
+  const day = d.getDay();
+  d.setDate(d.getDate() + (day === 0 ? 1 : 8 - day));
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+module.exports = router;

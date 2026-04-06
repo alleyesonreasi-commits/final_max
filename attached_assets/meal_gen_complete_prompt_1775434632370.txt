@@ -1,0 +1,1141 @@
+You are working on the NutriNext / ParivarSehat AI React app.
+Auth ✅ + Family Setup Wizard ✅ + Voice/AI profile ✅ + Dashboard ✅ are already fully working.
+
+Your ONLY job is to implement the Meal Generation feature — 7 steps in order.
+
+DO NOT touch: AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx,
+FamilySetup.jsx, Dashboard.jsx, ProtectedRoute.jsx, or any existing working file.
+DO NOT install packages beyond what is listed.
+DO NOT improvise or add extra features.
+DO NOT split any single file into multiple files.
+Follow EVERY step in exact order. Report build errors verbatim — do not guess fixes.
+
+══════════════════════════════════════════════════════════════════
+STEP 1: Install one package (skip if already present)
+══════════════════════════════════════════════════════════════════
+
+Run: npm install node-fetch@2
+
+══════════════════════════════════════════════════════════════════
+STEP 2: Create server/engine/icmrConstants.js
+══════════════════════════════════════════════════════════════════
+
+This file converts the 5 ICMR TypeScript source files into CommonJS so Node.js
+can require() them. ALL values are extracted verbatim from the verified TypeScript
+sources (icmr_nutrition_constants_part1.ts through part4.ts + corrections.ts).
+DO NOT modify any numeric value in this file.
+
+Create the file at exactly: server/engine/icmrConstants.js
+
+--- FILE: server/engine/icmrConstants.js ---
+
+'use strict';
+
+// ═══════════════════════════════════════════════════════════════════════
+// ICMR-NIN CONSTANTS — CommonJS wrapper for Node.js backend
+// Extracted from: icmr_nutrition_constants_part1.ts through part4.ts
+//                 + icmr_nutrition_constants_corrections.ts
+// Primary source:  Dietary Guidelines for Indians 2024 (DGI_2024), ICMR-NIN
+// Secondary source: Dietary Guidelines for Indians — A Manual, NIN 2011
+// Verification date: 2026-04-06
+// ═══════════════════════════════════════════════════════════════════════
+
+// ─── SECTION 1: CALORIE / PROTEIN RDA TABLE ──────────────────────────────────
+// Source: Table 1.6, DGI_2024 Pages 10–11 (primary); NIN_2011 Annexure 3 Page 88
+// Where DGI_2024 and NIN_2011 conflict, DGI_2024 is used.
+// Infants: values are PER KG/DAY (not absolute) — multiply by body weight.
+
+const ICMR_CALORIE_TABLE = [
+  { label:'Infant 0–6m',        ageMin:0,  ageMax:0,  gender:'both',   activity:'any',      kcal:92,   proteinG:1.16,  perKg:true,  refWeightKg:5.4  },
+  { label:'Infant 7–12m',       ageMin:0,  ageMax:1,  gender:'both',   activity:'any',      kcal:80,   proteinG:1.69,  perKg:true,  refWeightKg:8.5  },
+  { label:'Children 1–3y',      ageMin:1,  ageMax:3,  gender:'both',   activity:'any',      kcal:1110, proteinG:38,    perKg:false, refWeightKg:12.9 },
+  { label:'Children 4–6y',      ageMin:4,  ageMax:6,  gender:'both',   activity:'any',      kcal:1370, proteinG:46,    perKg:false, refWeightKg:18.3 },
+  { label:'Children 7–9y',      ageMin:7,  ageMax:9,  gender:'both',   activity:'any',      kcal:1710, proteinG:59,    perKg:false, refWeightKg:25.3 },
+  { label:'Boys 10–12y',        ageMin:10, ageMax:12, gender:'male',   activity:'any',      kcal:2230, proteinG:76,    perKg:false, refWeightKg:34.9 },
+  { label:'Girls 10–12y',       ageMin:10, ageMax:12, gender:'female', activity:'any',      kcal:2060, proteinG:70,    perKg:false, refWeightKg:36.4 },
+  { label:'Boys 13–15y',        ageMin:13, ageMax:15, gender:'male',   activity:'any',      kcal:2860, proteinG:95,    perKg:false, refWeightKg:50.5 },
+  { label:'Girls 13–15y',       ageMin:13, ageMax:15, gender:'female', activity:'any',      kcal:2410, proteinG:81,    perKg:false, refWeightKg:49.8 },
+  { label:'Boys 16–18y',        ageMin:16, ageMax:18, gender:'male',   activity:'any',      kcal:3300, proteinG:107,   perKg:false, refWeightKg:64.4 },
+  { label:'Girls 16–18y',       ageMin:16, ageMax:18, gender:'female', activity:'any',      kcal:2490, proteinG:85,    perKg:false, refWeightKg:55.7 },
+  { label:'Adult Man Sedentary', ageMin:18, ageMax:59, gender:'male',   activity:'sedentary',kcal:2080, proteinG:72,    perKg:false, refWeightKg:65   },
+  { label:'Adult Man Moderate',  ageMin:18, ageMax:59, gender:'male',   activity:'moderate', kcal:2680, proteinG:90,    perKg:false, refWeightKg:65   },
+  { label:'Adult Man Heavy',     ageMin:18, ageMax:59, gender:'male',   activity:'heavy',    kcal:3490, proteinG:60,    perKg:false, refWeightKg:60   },
+  { label:'Adult Woman Sedentary',ageMin:18,ageMax:59, gender:'female', activity:'sedentary',kcal:1660, proteinG:57,    perKg:false, refWeightKg:55   },
+  { label:'Adult Woman Moderate', ageMin:18,ageMax:59, gender:'female', activity:'moderate', kcal:2125, proteinG:72,    perKg:false, refWeightKg:55   },
+  { label:'Adult Woman Heavy',    ageMin:18,ageMax:59, gender:'female', activity:'heavy',    kcal:2850, proteinG:55,    perKg:false, refWeightKg:55   },
+  { label:'Pregnant Woman',      ageMin:18, ageMax:45, gender:'female', activity:'sedentary',kcal:2020, proteinG:72,    perKg:false, refWeightKg:65   },
+  { label:'Lactating 0–6m',      ageMin:18, ageMax:45, gender:'female', activity:'any',      kcal:2245, proteinG:77,    perKg:false, refWeightKg:null },
+  { label:'Elderly Man >60y',    ageMin:60, ageMax:120,gender:'male',   activity:'sedentary',kcal:1740, proteinG:62,    perKg:false, refWeightKg:null },
+  { label:'Elderly Woman >60y',  ageMin:60, ageMax:120,gender:'female', activity:'sedentary',kcal:1530, proteinG:56,    perKg:false, refWeightKg:null },
+];
+
+// Activity level map from profile values to ICMR activity labels
+const ACTIVITY_MAP = {
+  sedentary:        'sedentary',
+  lightly_active:   'sedentary', // closest available in ICMR table
+  moderately_active:'moderate',
+  very_active:      'heavy',
+};
+
+/**
+ * Look up ICMR daily calorie target for a family member.
+ * Returns { kcal, proteinG } — the ICMR-NIN recommended daily values.
+ */
+function getICMRCalorieTarget(member) {
+  const age      = parseInt(member.age) || 25;
+  const gender   = (member.gender || 'male').toLowerCase();
+  const activity = ACTIVITY_MAP[member.activity_level] || 'moderate';
+  const weight   = parseFloat(member.weight_kg) || null;
+
+  // First pass: exact match on age range + gender + activity
+  let row = ICMR_CALORIE_TABLE.find(r => {
+    const ageMatch    = age >= r.ageMin && age <= r.ageMax;
+    const genderMatch = r.gender === 'both' || r.gender === gender;
+    const actMatch    = r.activity === 'any' || r.activity === activity;
+    return ageMatch && genderMatch && actMatch;
+  });
+
+  // Fallback: match age + gender only (ignore activity)
+  if (!row) {
+    row = ICMR_CALORIE_TABLE.find(r =>
+      age >= r.ageMin && age <= r.ageMax &&
+      (r.gender === 'both' || r.gender === gender)
+    );
+  }
+
+  if (!row) return { kcal: 2000, proteinG: 60 }; // safe default
+
+  if (row.perKg) {
+    const bw = weight || row.refWeightKg || 7;
+    return { kcal: Math.round(row.kcal * bw), proteinG: Math.round(row.proteinG * bw) };
+  }
+  return { kcal: row.kcal, proteinG: row.proteinG };
+}
+
+// ─── SECTION 2: GLYCEMIC INDEX TABLE ─────────────────────────────────────────
+// Source: Annexure III Table B, DGI_2024 Page 126.
+// These are the ACTUAL measured GI values for Indian foods — not estimated.
+// Threshold: GI > 70 = HIGH (avoid for diabetics), 55–70 = MEDIUM (limit),
+//            < 55 = LOW (preferred).
+// NOTE: The old temp.txt used GI < 55 as "safe". Corrected here per actual
+//       ICMR data: rice GI = 78.23 (high), wheat chapati = 65.66 (medium).
+
+const ICMR_GI_TABLE = {
+  'rice':                   { gi: 78.23, category: 'high'   },
+  'wheat_chapati':          { gi: 65.66, category: 'medium' },
+  'mixed_dhal':             { gi: 43.64, category: 'low'    },
+  'red_gram_toor_dal':      { gi: 43.01, category: 'low'    },
+  'green_gram_moong_dal':   { gi: 42.45, category: 'low'    },
+  'masoor_dhal':            { gi: 42.15, category: 'low'    },
+  'bengal_gram_chana':      { gi: 37.95, category: 'low'    },
+  'onion_dosa':             { gi: 79.69, category: 'high'   },
+  'plain_dosa':             { gi: 79.39, category: 'high'   },
+  'lemon_rice':             { gi: 79.30, category: 'high'   },
+  'vegetable_biryani':      { gi: 74.53, category: 'high'   },
+  'idli_sambar':            { gi: 68.69, category: 'medium' },
+  'chapati':                { gi: 62.43, category: 'medium' },
+  'pesarattu':              { gi: 60.69, category: 'medium' },
+  'vada_sambar':            { gi: 36.89, category: 'low'    },
+};
+
+// Foods to PREFER for diabetics (low/medium GI, per ICMR data)
+const DIABETIC_PREFERRED_FOODS = [
+  'whole wheat roti', 'jowar roti', 'bajra roti', 'ragi roti',
+  'moong dal', 'toor dal', 'masoor dal', 'chana dal', 'rajma', 'chana',
+  'oats', 'barley', 'brown rice', 'millets',
+  'vada sambar', 'pesarattu', 'idli sambar',
+];
+
+// Foods to AVOID for diabetics (high GI per ICMR + clinical rules)
+const DIABETIC_AVOID_FOODS = [
+  'plain white rice in large portions', 'plain dosa', 'onion dosa',
+  'lemon rice', 'vegetable biryani', 'maida', 'white bread',
+  'biscuits', 'cakes', 'sugar-sweetened beverages', 'fruit juice',
+  'sweets', 'mithai', 'deep-fried snacks',
+];
+
+// ─── SECTION 3: CLINICAL DIETARY RULES ───────────────────────────────────────
+// Source: CLINICAL_DIETARY_RULES, icmr_nutrition_constants_part2.ts
+// Extracted from DGI_2024 Guideline 9 (Pages 62–68), Guideline 11 (Pages 73–76),
+// Guideline 7 (Pages 51–56), Guideline 2 (Pages 14–20).
+
+const ICMR_CLINICAL_RULES = {
+
+  diabetes_type_2: {
+    avoid:   DIABETIC_AVOID_FOODS,
+    prefer:  DIABETIC_PREFERRED_FOODS,
+    limits: [
+      'Max 150g white rice per meal (prefer whole grain roti)',
+      'Added sugar <5% of daily energy (~25g max at 2000 kcal)',
+      'GI > 70 foods: avoid (rice GI=78, plain dosa GI=79 per ICMR Annexure III)',
+      'Energy deficit if weight loss goal: 500–750 kcal/day below TDEE',
+      'Minimum weight-reduction diet: 1000 kcal/day',
+      'Safe weight loss rate: 0.5 kg/week',
+    ],
+    geminiDirective: 'DIABETES (ICMR): Avoid high-GI foods (rice GI=78, plain dosa GI=79 per ICMR data). Prefer moong/toor dal (GI=42-43), rajma/chana (GI=38), whole wheat roti (GI=62), oats. Max 150g white rice per meal; use millet or jowar roti instead. Zero added sugar, sweets, biscuits, maida, fruit juice. Include cereal:pulse ratio 3:1 or 5:1 per ICMR to lower meal GI.',
+  },
+
+  hypertension: {
+    limits: [
+      'Max salt: 5g (1 teaspoon) per day (ICMR/WHO)',
+      'Sodium max: 2300mg/day',
+      'Potassium target: 3800mg/day (fresh vegetables 400g/day + fruits 100g/day)',
+    ],
+    avoidFoods: ['papad', 'pickle', 'salted chips', 'namkeen', 'ketchup', 'processed foods', 'MSG'],
+    geminiDirective: 'HYPERTENSION (ICMR): Maximum 5g salt/day (WHO/ICMR). No papad, pickle, salted namkeen, processed food. No added salt in this member\'s portion — use lemon/amla/herbs for flavour instead. Include potassium-rich foods (banana, coconut water, beans, dry fruits, 400g vegetables/day) to counterbalance sodium per ICMR Guideline 11.',
+  },
+
+  anaemia: {
+    ironRichFoods: ['rajma', 'chana', 'palak', 'ragi', 'dates', 'green leafy vegetables', 'pulses', 'dry fruits', 'eggs', 'meat', 'fish'],
+    vitaminCPairs: ['lemon', 'amla', 'guava', 'orange', 'tomato', 'pineapple'],
+    // CORRECTION 1 from corrections.ts: minimumGapHours corrected from null to 1
+    teaIronGapHours: 1,
+    // Source: DGI_2024 Guideline 5 (children section) — "at least one hour"
+    // This corrects the Part 1 extraction which recorded null.
+    geminiDirective: 'ANAEMIA (ICMR): Include iron-rich foods in at least 2 meals/day — rajma, chana, palak, ragi, GLVs, dates, dry fruits (iron content: pulses 6.25mg/100g, GLVs 8.07mg/100g per ICMR Table 1.5). MANDATORY: pair each iron-rich meal with vitamin C source (lemon wedge, amla chutney, guava) to improve absorption per ICMR. NEVER schedule tea within 1 hour of iron-rich meals (ICMR DGI_2024 correction: 1-hour gap confirmed). Use fermented foods (idli, dhokla) and sprouted grains — fermentation/sprouting improve iron bioavailability per ICMR Page 14.',
+  },
+
+  obesity: {
+    limits: [
+      'Energy deficit: 500–750 kcal/day below TDEE',
+      'Minimum diet: 1000 kcal/day',
+      'Safe loss rate: 0.5 kg/week',
+      'Visible fat (sedentary): 20g/day (women), 30g/day (men)',
+      'Protein 15% of energy during weight loss to preserve muscle',
+    ],
+    geminiDirective: 'OBESITY (ICMR Guideline 9): Portion size -20%. No fried foods — use grilling/steaming/sautéing. No maida, biscuits, cakes, UPFs, sugar-sweetened drinks. High-fibre meals — whole grains, legumes, vegetables. Include millets (jowar/bajra/ragi) for at least 20–30% of cereal portion per ICMR. Protein at 15% of energy to preserve muscle during weight loss.',
+  },
+
+  high_cholesterol: {
+    limits: [
+      'Ghee/butter: max 1–2 teaspoons/day',
+      'Total fat: ≤30% of energy',
+      'No trans fats (vanaspati, partially hydrogenated oils)',
+      'No repeated frying oil reuse',
+    ],
+    geminiDirective: 'HIGH CHOLESTEROL (ICMR Guideline 7): Max 1 tsp ghee/butter per day. No vanaspati or partially hydrogenated oils. No deep-fried foods. Use steaming, grilling, boiling. Include ALA-rich foods: flaxseed, walnuts, soyabean (per ICMR Table 7.1). Include dietary fibre from pulses and whole grains to reduce cholesterol absorption. No repeated frying oil.',
+  },
+
+  pcos: {
+    geminiDirective: 'PCOS: Same rules as diabetes (low-GI, high-fibre). Include anti-inflammatory foods: turmeric, flaxseed, walnuts. Protein with every meal. Millets preferred over refined grains. No refined carbs or sugar.',
+  },
+
+  hypothyroid: {
+    goitrogenFoods: ['cabbage', 'cauliflower', 'broccoli', 'radish', 'mustard greens'],
+    geminiDirective: 'HYPOTHYROID: Limit goitrogen vegetables (cabbage, cauliflower, broccoli, radish, mustard greens) to max 2 times this week — ALWAYS cooked (not raw). No soy or tofu for this member. If Levothyroxine is listed in medications, breakfast MUST NOT contain soy, dairy, coffee, or tea.',
+  },
+
+  kidney_issues: {
+    geminiDirective: 'KIDNEY DISEASE (CKD): Low protein — avoid high-protein additions. Avoid high-potassium foods in excess (raw tomato in large amounts, banana, potato, coconut water). Avoid high-phosphorus foods (limit dairy). Strict low-sodium (max 5g salt/day per ICMR). No high-protein supplements.',
+  },
+};
+
+// ─── SECTION 4: SODIUM / SALT RULES ──────────────────────────────────────────
+// Source: Guideline 11, DGI_2024 Pages 73–76
+
+const ICMR_SODIUM_RULES = {
+  maxSaltGPerDay: 5,
+  equivalentSodiumMgPerDay: 2300,
+  potassiumTargetMgPerDay: 3800,
+  highSodiumFoodsToAvoid: [
+    'papad', 'pickle', 'chips', 'namkeen', 'packaged soups', 'ketchup',
+    'salted butter', 'processed cheese', 'canned foods', 'salted dry fish',
+    'salted nuts', 'preserved meats', 'ready-to-eat foods', 'MSG',
+  ],
+};
+
+// ─── SECTION 5: IRON RDA BY GROUP ────────────────────────────────────────────
+// Source: NIN_2011 Annexure 3 Page 88
+
+const ICMR_IRON_RDA = {
+  adult_man:      17,   // mg/day
+  adult_woman:    21,   // mg/day
+  pregnant:       35,   // mg/day
+  lactating:      21,   // mg/day
+  boys_10_12:     21,   // mg/day
+  girls_10_12:    27,   // mg/day
+  boys_13_15:     32,   // mg/day
+  girls_13_15:    27,   // mg/day
+};
+
+// Iron content in food groups per 100g raw (Table 1.5, DGI_2024 Page 9)
+const ICMR_IRON_IN_FOODS_PER_100G = {
+  cereals:     2.73,
+  millets:     3.20,
+  pulses:      6.25,
+  GLVs:        8.07,   // Green Leafy Vegetables
+  nuts:        6.58,
+  drySpices:  11.73,
+  dryFish:    12.08,
+  egg:         1.43,
+  meatPoultry: 1.49,
+  fish:        2.16,
+  fruits:      0.59,
+  vegetables:  0.95,
+  milk:        0.18,
+};
+
+// ─── SECTION 6: MACRONUTRIENT DISTRIBUTION TARGETS ───────────────────────────
+// Source: DGI_2024 Pages 7, 11, 57–58
+
+const ICMR_MACRO_TARGETS = {
+  carbsPercentMin: 50,
+  carbsPercentMax: 55,
+  proteinPercentMin: 10,
+  proteinPercentMax: 15,
+  fatPercentMin: 20,
+  fatPercentMax: 30,
+  fibreGPer1000Kcal: 25,
+  maxAddedSugarPercentEnergy: 5,
+  cerealMilletsPercentOfEnergy: 45,
+  milletPercentOfCerealsAdult_min: 20,
+  milletPercentOfCerealsAdult_max: 30,
+  cerealPulseRatioRecommended: '3:1',
+};
+
+// ─── CORRECTION NOTE ─────────────────────────────────────────────────────────
+// From icmr_nutrition_constants_corrections.ts:
+// CORRECTION 1 (medically meaningful): Tea+iron minimum gap is 1 HOUR.
+// The Part 1 file recorded minimumGapHours: null (gap "not quantified").
+// DGI_2024 Guideline 5 (children section) states "at least one hour" explicitly
+// in two separate sections. This correction is applied in ICMR_CLINICAL_RULES.anaemia.teaIronGapHours.
+//
+// CORRECTION 2: Elderly calorie conflict (display only — not a calculation error).
+// DGI_2024 Table 1.6: Man 1740 kcal / Woman 1530 kcal.
+// DGI_2024 Tables 16.1/16.2: Man 1710 kcal / Woman 1500 kcal.
+// Use 1710/1500 for MEAL GENERATION (this table), 1740/1530 for display only.
+// This file uses 1740/1530 (Table 1.6 values) as the CALORIE_TABLE source.
+
+module.exports = {
+  ICMR_CALORIE_TABLE,
+  ICMR_GI_TABLE,
+  ICMR_CLINICAL_RULES,
+  ICMR_SODIUM_RULES,
+  ICMR_IRON_RDA,
+  ICMR_IRON_IN_FOODS_PER_100G,
+  ICMR_MACRO_TARGETS,
+  getICMRCalorieTarget,
+  DIABETIC_PREFERRED_FOODS,
+  DIABETIC_AVOID_FOODS,
+};
+
+
+══════════════════════════════════════════════════════════════════
+STEP 3: Create server/engine/ — 5 engine files
+══════════════════════════════════════════════════════════════════
+
+Create these 5 files exactly as written. Each file is in server/engine/.
+Note: medicationRules.js, conflict.js, obmp.js now import icmrConstants.js.
+
+--- FILE: server/engine/medicationRules.js ---
+
+'use strict';
+const MEDICATION_RULES = {
+  metformin: {
+    brands: ['glycomet','glucophage','metformin','gluconorm','glyciphage','metformin hcl'],
+    timing: 'with_or_after_food',
+    prompt_directive: 'METFORMIN: The meal in same slot MUST contain solid food (not just tea/coffee). Avoid high-GI foods (rice GI=78, plain dosa GI=79 per ICMR Annexure III) in that slot. Avoid high-sugar foods (sweets, mithai, fruit juice, maida) in that slot.',
+  },
+  iron_supplement: {
+    brands: ['ferrous sulphate','feso4','autrin','livogen','feronia','haem up','iron pill','iron tablet','ifa tablet','iron supplement','iron capsule'],
+    timing: 'no_calcium_2h',
+    prompt_directive: 'IRON SUPPLEMENT: NO dairy (milk/curd/paneer/cheese), NO tea, NO coffee within 2 hours of this supplement — calcium and tannins block iron absorption (ICMR DGI_2024). NO spinach in same meal (oxalates block iron). MUST pair with Vitamin C source (lemon wedge, amla chutney, guava, orange) in same meal per ICMR Page 18. Schedule meal 45 mins before supplement.',
+  },
+  levothyroxine: {
+    brands: ['eltroxin','thyronorm','thyrox','levothyroxine','thyroid tablet','thyroid pill','thyroxine'],
+    timing: '30_60_min_before_first_meal',
+    prompt_directive: 'LEVOTHYROXINE (THYROID): Drug taken 30–60 min BEFORE breakfast. Breakfast MUST NOT contain soy/soya/tofu, dairy, coffee, or tea. No soy in any meal today. Per ICMR hypothyroid rules: limit goitrogen vegetables (cabbage, cauliflower, broccoli, radish, mustard greens) to max 2 times this week — always cooked.',
+  },
+  warfarin: {
+    brands: ['warf','acitrom','warfarin','coumadin','blood thinner'],
+    timing: 'consistent_vit_k',
+    prompt_directive: 'WARFARIN (BLOOD THINNER): DO NOT eliminate leafy greens. Keep them CONSISTENT at exactly 2–3 servings per week. Sudden increase OR decrease in Vitamin K foods (palak, methi, sarson saag, leafy greens) is dangerous. ZERO grapefruit or cranberry this week.',
+  },
+  amlodipine: {
+    brands: ['amlong','stamlo','amlodipine','amlokind','norvasc','amlip','bp tablet','blood pressure tablet'],
+    timing: 'with_meals',
+    prompt_directive: 'AMLODIPINE (BP): Zero grapefruit or grapefruit juice in any meal this week. Reinforce ICMR hypertension rules: low-sodium (max 5g salt/day), 400g vegetables/day, potassium-rich foods for this member.',
+  },
+  atorvastatin: {
+    brands: ['atorva','lipitor','atorvastatin','rosuvastatin','statin','cholesterol tablet','rosuvas','crestor'],
+    timing: 'evening_preferred',
+    prompt_directive: 'ATORVASTATIN/STATIN (CHOLESTEROL): Zero grapefruit this week. Dinner must be a complete meal. Apply ICMR high_cholesterol rules: max 1 tsp ghee/butter/day, no vanaspati, no deep-frying, include flaxseed/walnuts for ALA.',
+  },
+  calcium_supplement: {
+    brands: ['shelcal','calcium','calcikind','calcirol','calcium tablet','calcium carbonate','ccm tablet'],
+    timing: '2h_away_from_iron',
+    prompt_directive: 'CALCIUM SUPPLEMENT: Schedule minimum 2 hours away from any iron supplement per ICMR rules. Take with food.',
+  },
+  aspirin: {
+    brands: ['ecosprin','disprin','aspirin','low dose aspirin','cardisprin'],
+    timing: 'with_food',
+    prompt_directive: 'ASPIRIN: Must be taken WITH food. Never on empty stomach — ensure solid food in timed meal slot.',
+  },
+  omeprazole: {
+    brands: ['omez','pantop','pan','omeprazole','pantoprazole','rabeprazole','nexium','pan d','omez d','acidity tablet','ppi'],
+    timing: '30_min_before_meal',
+    prompt_directive: 'OMEPRAZOLE/PPI (ACIDITY): Drug taken 30 min BEFORE first meal. Schedule first meal slot accordingly.',
+  },
+  metoprolol: {
+    brands: ['metoprolol','betaloc','lopressor','met xl','metolar','beta blocker','heart tablet'],
+    timing: 'with_food',
+    prompt_directive: 'METOPROLOL (HEART/BP): Take with food. Avoid very large fatty meals in same slot.',
+  },
+  sulfonylurea: {
+    brands: ['glipizide','glibenclamide','daonil','euglucon','glynase','sulfonylurea','diabetic tablet','sugar tablet','gliclazide','diamicron'],
+    timing: '30_min_before_meal',
+    prompt_directive: 'SULFONYLUREA (DIABETES TABLET): Meal in same slot CANNOT be skipped — hypoglycemia risk. Ensure adequate carbohydrates (roti/rice/oats) in that meal per ICMR. Do not make this slot a very light meal.',
+  },
+  insulin: {
+    brands: ['insulin','novorapid','humalog','apidra','actrapid','lantus','tresiba','levemir','mixtard','basalin','humulin','insugen'],
+    timing: 'per_type',
+    prompt_directive: 'INSULIN: Every meal MUST have minimum 30g carbohydrates. No meal can be skipped. Include a bedtime snack with 15–20g slow carbs (whole wheat roti, oats). Glucose tablets/Glucon-D/Parle-G must be listed in grocery list as medical essentials.',
+  },
+};
+
+function parseMedications(medicationText) {
+  if (!medicationText || !medicationText.trim()) return [];
+  const text = medicationText.toLowerCase();
+  const found = [];
+  for (const [key, rule] of Object.entries(MEDICATION_RULES)) {
+    for (const brand of rule.brands) {
+      if (text.includes(brand)) {
+        let mealSlot = 'general';
+        const surrounding = text;
+        if (surrounding.includes('breakfast') || surrounding.includes('morning') || surrounding.includes('subah')) mealSlot = 'breakfast';
+        else if (surrounding.includes('lunch') || surrounding.includes('dopahar') || surrounding.includes('afternoon')) mealSlot = 'lunch';
+        else if (surrounding.includes('dinner') || surrounding.includes('night') || surrounding.includes('raat') || surrounding.includes('evening') || surrounding.includes('shaam')) mealSlot = 'dinner';
+        found.push({ drug: key, rule, mealSlot });
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+function generateMedicationDirectives(membersWithMeds) {
+  return membersWithMeds.flatMap(({ memberName, medications }) =>
+    medications.map(med =>
+      `[${memberName} — Slot: ${med.mealSlot.toUpperCase()}] ${med.rule.prompt_directive}`
+    )
+  );
+}
+
+module.exports = { parseMedications, generateMedicationDirectives, MEDICATION_RULES };
+
+
+--- FILE: server/engine/conflict.js ---
+
+'use strict';
+const { ICMR_CLINICAL_RULES, ICMR_SODIUM_RULES } = require('./icmrConstants');
+
+function detectConflicts(family, members) {
+  const conflicts = [];
+  const hardConstraints = [];
+
+  for (const member of members) {
+    // LEVEL 1 — Allergies (absolute, life-threatening)
+    const allergies = (member.allergies || []).filter(a => a && a !== 'none');
+    for (const allergy of allergies) {
+      conflicts.push({ level: 1, type: 'allergy', member: member.name, detail: allergy });
+      hardConstraints.push(`LEVEL-1 ABSOLUTE (ALLERGY): ${member.name} has ${allergy} allergy. NEVER include ${allergy} or any ${allergy}-containing ingredient in ANY meal this week. This overrides all other rules.`);
+    }
+
+    // LEVEL 2 — Religious / cultural rules (absolute)
+    const rel = member.religious_cultural_rules || 'none';
+    if (rel === 'jain_rules') {
+      conflicts.push({ level: 2, type: 'religious', member: member.name, detail: 'Jain — no root vegetables' });
+      hardConstraints.push(`LEVEL-2 ABSOLUTE (JAIN): ${member.name} follows Jain diet. NEVER use root vegetables — onion, garlic, potato, carrot, radish, beetroot, turnip — in ${member.name}'s portion. Pull ${member.name}'s portion BEFORE adding tadka/tempering.`);
+    }
+    if (rel === 'sattvic_no_onion_no_garlic') {
+      hardConstraints.push(`LEVEL-2 ABSOLUTE (SATTVIC): ${member.name} follows sattvic diet. No onion or garlic in ${member.name}'s portion.`);
+    }
+    if (rel === 'no_beef') hardConstraints.push(`LEVEL-2 ABSOLUTE: No beef for ${member.name}.`);
+    if (rel === 'no_pork')  hardConstraints.push(`LEVEL-2 ABSOLUTE: No pork for ${member.name}.`);
+
+    // Diet type constraints
+    const diet = member.dietary_type || '';
+    if (diet === 'strictly_vegetarian' || diet === 'jain_vegetarian') {
+      hardConstraints.push(`LEVEL-2 ABSOLUTE: ${member.name} is strictly vegetarian. Zero meat/fish/eggs in any form for ${member.name}.`);
+    }
+    if (diet === 'eggetarian') {
+      hardConstraints.push(`${member.name} is eggetarian — no meat or fish, eggs are fine.`);
+    }
+
+    // LEVEL 4 — Clinical conditions (using ICMR-verified directives)
+    const conditions = member.health_conditions || [];
+
+    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes')) {
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: 'diabetes' });
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.diabetes_type_2.geminiDirective}`);
+    }
+
+    if (conditions.includes('hypertension')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.hypertension.geminiDirective}`);
+    }
+
+    if (conditions.includes('anaemia')) {
+      // Apply ICMR-corrected tea gap (1 hour, from corrections.ts)
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.anaemia.geminiDirective}`);
+    }
+
+    if (conditions.includes('kidney_issues') || conditions.includes('ckd')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.kidney_issues.geminiDirective}`);
+    }
+
+    if (conditions.includes('high_cholesterol')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.high_cholesterol.geminiDirective}`);
+    }
+
+    if (conditions.includes('pcos')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.pcos.geminiDirective}`);
+    }
+
+    if (conditions.includes('hypothyroid')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.hypothyroid.geminiDirective}`);
+    }
+
+    if (conditions.includes('obesity')) {
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.obesity.geminiDirective}`);
+    }
+
+    // Age-based rules
+    const age = parseInt(member.age) || 25;
+    if (age < 5) {
+      hardConstraints.push(`LEVEL-4 (AGE <5): ${member.name} is under 5. All food must be soft/mashed. No whole spices. No chilli. High calorie density. Add extra ghee for calorie density per ICMR (${Math.round(92 * (member.weight_kg || 5.4))} kcal/day).`);
+    } else if (age >= 5 && age <= 12) {
+      hardConstraints.push(`CHILD (5–12): ${member.name} is school-age. Child-appropriate portions. Mild spice. Nutritious tiffin if needed.`);
+    } else if (age >= 60) {
+      hardConstraints.push(`SENIOR (60+): ${member.name} is 60+. Soft textures. Easy to chew. Higher calcium and protein needs per ICMR (protein RDA: ${member.gender === 'female' ? '56g' : '62g'}/day).`);
+    }
+
+    // LEVEL 5 — Goals
+    const goal = member.primary_goal || 'maintain';
+    if (goal === 'weight_loss') {
+      hardConstraints.push(`LEVEL-5 GOAL: ${member.name} is on weight loss. Energy deficit target: 500–750 kcal/day below TDEE (ICMR Guideline 9). Smaller portions (-20%). No fried foods. High-fibre, high-protein (15% of energy per ICMR) meals. Safe loss rate: 0.5 kg/week. Minimum diet: 1000 kcal/day.`);
+    }
+    if (goal === 'weight_gain' || goal === 'build_muscle') {
+      hardConstraints.push(`LEVEL-5 GOAL: ${member.name} wants to gain weight/build muscle. Extra protein side (sprouts/boiled egg/paneer). Calorie-dense additions (ghee, nuts, extra dal). Do not reduce portions.`);
+    }
+  }
+
+  // Family-level dietary splits
+  const dietTypes = [...new Set(members.map(m => m.dietary_type || ''))];
+  if (dietTypes.some(d => d.includes('non_veg') || d === 'non-vegetarian') &&
+      dietTypes.some(d => d.includes('vegetarian'))) {
+    conflicts.push({ level: 2, type: 'dietary_split', detail: 'veg and non-veg members' });
+    hardConstraints.push('NOTE: Family has both vegetarian and non-veg members. Base dish MUST be vegetarian. Non-veg additions provided as optional side/accompaniment for non-veg members only, clearly labelled in memberPlates.');
+  }
+
+  return { conflicts, hardConstraints };
+}
+
+module.exports = { detectConflicts };
+
+
+--- FILE: server/engine/obmp.js ---
+
+'use strict';
+const { ICMR_CLINICAL_RULES } = require('./icmrConstants');
+
+function computeMemberModifiers(members) {
+  const map = {};
+  for (const member of members) {
+    const mods = [], additives = [], withheld = [];
+    let pullBefore = null;
+
+    const conditions = member.health_conditions || [];
+    const rel = member.religious_cultural_rules || 'none';
+    const age = parseInt(member.age) || 25;
+
+    // Religious pull-before rules
+    if (rel === 'jain_rules' || rel === 'sattvic_no_onion_no_garlic') {
+      pullBefore = `Pull ${member.name}'s portion BEFORE adding onion/garlic to tadka`;
+      withheld.push('onion', 'garlic');
+    }
+    if (rel === 'jain_rules') withheld.push('potato', 'carrot', 'radish', 'beetroot');
+
+    // Clinical modifications (ICMR-based)
+    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes')) {
+      mods.push('Reduce rice portion to max 150g; prefer whole wheat/millet roti (ICMR GI: rice=78 high, chapati=62 medium)');
+      mods.push('No sugar in preparation; no maida or refined ingredients');
+      additives.push('1 tsp flaxseed meal mixed in dough');
+      additives.push('Cereal:pulse ratio 3:1 per ICMR to lower meal GI');
+    }
+    if (conditions.includes('hypertension')) {
+      mods.push(`Prepare without added salt (ICMR limit: ${ICMR_CLINICAL_RULES.hypertension.limits[0]}); add lemon/amla for flavour`);
+      withheld.push('salt (use minimal or none for this member)');
+      additives.push('Potassium-rich garnish: banana slice or coconut water on side');
+    }
+    if (conditions.includes('anaemia')) {
+      additives.push('Lemon wedge on plate (Vitamin C — ICMR-mandated for iron absorption)');
+      additives.push('1 tbsp roasted sesame/til (iron boost — 6.58mg/100g per ICMR Table 1.5)');
+      additives.push('Sprouted moong as side if possible');
+    }
+    if (conditions.includes('high_cholesterol')) {
+      mods.push(`Use max 1 tsp oil (ICMR: ${ICMR_CLINICAL_RULES.high_cholesterol.limits[0]}); prefer steamed/grilled`);
+      withheld.push('extra ghee or butter');
+      additives.push('Flaxseed (1 tsp) — ALA source per ICMR Guideline 7');
+    }
+    if (conditions.includes('kidney_issues') || conditions.includes('ckd')) {
+      mods.push('Reduced protein portion; avoid high-potassium garnish in excess');
+      withheld.push('raw tomato in large amounts', 'banana', 'coconut water');
+    }
+    if (conditions.includes('hypothyroid')) {
+      withheld.push(...ICMR_CLINICAL_RULES.hypothyroid.goitrogenFoods);
+      mods.push('No goitrogen vegetables raw (cabbage, cauliflower, broccoli, radish, mustard) — max 2x this week, cooked only');
+    }
+    if (conditions.includes('obesity')) {
+      mods.push('Portion size -20%. No second serving. No fried preparation for this member.');
+      additives.push('High-fibre side: salad or sprouts');
+    }
+
+    // Goal-based
+    if (member.primary_goal === 'weight_loss') {
+      mods.push('Portion size -20%. No second serving. High-fibre, high-protein.');
+    }
+    if (member.primary_goal === 'weight_gain' || member.primary_goal === 'build_muscle') {
+      additives.push('Extra protein side (sprouts/boiled egg/paneer)');
+      additives.push('1 tsp ghee added to roti/dal');
+    }
+
+    // Spice
+    if (member.spice_tolerance === 'mild') {
+      mods.push('Prepare with half the chilli; no green chilli for this member');
+    }
+
+    // Age-based
+    if (age < 5) {
+      mods.push('Mash to soft texture; remove whole spices; no chilli; extra ghee for calorie density');
+    } else if (age >= 5 && age <= 12) {
+      mods.push('Child-appropriate portion; mild spice; easy to eat finger food if possible');
+    } else if (age >= 60) {
+      mods.push('Soft texture; avoid very fibrous items; easy to chew; no very hot spice');
+    }
+
+    map[member.name] = { modifications: mods, pullBefore, additives, withheld, memberName: member.name };
+  }
+  return map;
+}
+
+module.exports = { computeMemberModifiers };
+
+
+--- FILE: server/engine/budgetEngine.js ---
+
+'use strict';
+const REGIONAL_BASELINES = {
+  'delhi':14850,'new delhi':14850,'ncr':14850,'gurgaon':14850,'noida':14850,
+  'mumbai':16200,'pune':13000,'maharashtra':13000,
+  'bangalore':13800,'bengaluru':13800,'karnataka':11000,
+  'chennai':12500,'tamil nadu':11000,
+  'kolkata':11300,'west bengal':10200,
+  'hyderabad':12000,'telangana':11000,
+  'ahmedabad':11500,'gujarat':10500,'surat':11000,
+  'jaipur':10800,'rajasthan':9500,
+  'lucknow':10500,'uttar pradesh':9800,'kanpur':10000,'agra':9800,
+  'patna':9200,'bihar':8800,'bokaro':9800,'jharkhand':9000,
+  'bhopal':10200,'indore':10200,'madhya pradesh':9500,
+  'chandigarh':12000,'punjab':11000,'haryana':11500,
+  'bhubaneswar':10000,'odisha':9200,
+  'guwahati':10500,'assam':9500,
+  'kochi':12000,'kerala':11500,
+  'default':11000,
+};
+
+function getRegionalBaseline(stateRegion, familySize) {
+  const key = (stateRegion || '').toLowerCase();
+  let baseline = REGIONAL_BASELINES.default;
+  for (const [region, amount] of Object.entries(REGIONAL_BASELINES)) {
+    if (region !== 'default' && key.includes(region)) { baseline = amount; break; }
+  }
+  return Math.round(baseline * ((familySize || 4) / 4));
+}
+
+function splitBudget(totalBudget, daysInMonth, eatingOut) {
+  let mult = 1.0;
+  if (eatingOut === '1_to_2_times') mult = 0.88;
+  else if (eatingOut === 'frequently') mult = 0.72;
+  const adj = Math.round(totalBudget * mult);
+  const staples = Math.round(adj * 0.40);
+  const perishables = Math.round(adj * 0.50);
+  const buffer = Math.round(adj * 0.10);
+  const dailyLimit = Math.round(perishables / (daysInMonth || 30));
+  const weeklyPerishable = Math.round(dailyLimit * 7);
+  return { staples, perishables, buffer, dailyLimit, weeklyPerishable };
+}
+
+module.exports = { getRegionalBaseline, splitBudget };
+
+
+--- FILE: server/engine/harmonyScore.js ---
+
+'use strict';
+function calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers) {
+  let score = 100;
+  const deductions = [], additions = [];
+
+  const dietTypes = new Set(members.map(m => m.dietary_type || ''));
+  if ([...dietTypes].some(d => d.includes('non_veg')) && [...dietTypes].some(d => d.includes('vegetarian'))) {
+    score -= 5;
+    deductions.push({ points: 5, reason: 'Veg and non-veg members require parallel preparations' });
+  }
+  const hasJain    = members.some(m => m.religious_cultural_rules === 'jain_rules');
+  const hasNonVeg  = members.some(m => (m.dietary_type || '').includes('non_veg'));
+  if (hasJain && hasNonVeg) {
+    score -= 5;
+    deductions.push({ points: 5, reason: 'Jain member and non-veg member require separate base dishes' });
+  }
+  const hasKidney  = members.some(m => (m.health_conditions || []).some(c => c.includes('kidney') || c === 'ckd'));
+  const hasMuscle  = members.some(m => m.primary_goal === 'build_muscle');
+  if (hasKidney && hasMuscle) {
+    score -= 5;
+    deductions.push({ points: 5, reason: 'Kidney patient and muscle-builder have opposing protein needs' });
+  }
+  const hasDiabetic    = members.some(m => (m.health_conditions || []).some(c => c.includes('diabetes')));
+  const hasUnderweight = members.some(m => m.primary_goal === 'weight_gain');
+  if (hasDiabetic && hasUnderweight) {
+    score -= 2;
+    deductions.push({ points: 2, reason: 'Diabetic (low-GI) and underweight (high-calorie) needs resolved via plate modifications' });
+  }
+
+  const totalMods = Object.values(memberModifiers).reduce((s, m) => s + (m.modifications || []).length, 0);
+  if (totalMods > 0) {
+    const d = Math.min(8, Math.floor(totalMods / 2));
+    score -= d;
+    deductions.push({ points: d, reason: `${totalMods} plate-level modifications computed across members` });
+  }
+
+  if (medicationDirectives.length > 0) {
+    const a = Math.min(9, medicationDirectives.length * 3);
+    score += a;
+    additions.push({ points: a, reason: `${medicationDirectives.length} medication absorption windows correctly scheduled (ICMR-verified)` });
+  }
+
+  score = Math.max(0, Math.min(100, score));
+  const tier = score >= 90 ? 'Excellent' : score >= 75 ? 'Good' : score >= 60 ? 'Moderate' : 'Challenging';
+  const summary = `${score}/100 — ${deductions.map(d => `-${d.points} ${d.reason}`).join('; ')}${additions.length ? '; ' + additions.map(a => `+${a.points} ${a.reason}`).join('; ') : ''}`;
+  return { score, tier, deductions, additions, summary };
+}
+
+module.exports = { calculateHarmonyScore };
+
+
+══════════════════════════════════════════════════════════════════
+STEP 4: Create server/routes/mealGen.js
+══════════════════════════════════════════════════════════════════
+
+--- FILE: server/routes/mealGen.js ---
+
+'use strict';
+const express  = require('express');
+const router   = express.Router();
+const fetch    = require('node-fetch');
+const { parseMedications, generateMedicationDirectives } = require('../engine/medicationRules');
+const { detectConflicts }        = require('../engine/conflict');
+const { computeMemberModifiers } = require('../engine/obmp');
+const { splitBudget }            = require('../engine/budgetEngine');
+const { calculateHarmonyScore }  = require('../engine/harmonyScore');
+const { getICMRCalorieTarget, ICMR_MACRO_TARGETS } = require('../engine/icmrConstants');
+
+const jobs = new Map();
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+
+async function callGemini(prompt, apiKey, maxTokens = 8192) {
+  const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.7, maxOutputTokens: maxTokens },
+    }),
+  });
+  const data = await res.json();
+  if (!data.candidates?.[0]) throw new Error('Gemini returned no candidates: ' + JSON.stringify(data).slice(0, 200));
+  let text = data.candidates[0].content.parts[0].text || '';
+  text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+  try { return JSON.parse(text); } catch (e) {
+    const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+    if (last > 0) { try { return JSON.parse(text.slice(0, last + 1)); } catch (_) {} }
+    throw new Error('Failed to parse Gemini JSON: ' + text.slice(0, 300));
+  }
+}
+
+// POST /api/meal-gen/generate
+router.post('/generate', async (req, res) => {
+  const { family, members, weeklyContext, memberContexts, budget, weekStart } = req.body;
+  if (!family || !members?.length || !weeklyContext || !budget) {
+    return res.status(400).json({ error: 'Missing required fields: family, members, weeklyContext, budget' });
+  }
+  const jobId = `job_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
+  jobs.set(jobId, { status: 'running', progress: 5, message: 'Starting generation...', result: null, error: null });
+  runGeneration(jobId, { family, members, weeklyContext, memberContexts: memberContexts || [], budget, weekStart }).catch(err => {
+    console.error('[MealGen] Fatal error:', err);
+    jobs.set(jobId, { status: 'error', progress: 0, message: err.message, result: null, error: err.message });
+  });
+  res.json({ jobId });
+});
+
+// GET /api/meal-gen/status/:jobId
+router.get('/status/:jobId', (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+  res.json(job);
+});
+
+async function runGeneration(jobId, { family, members, weeklyContext, memberContexts, budget, weekStart }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY is not set in .env');
+
+  const update = (progress, message) =>
+    jobs.set(jobId, { ...jobs.get(jobId), progress, message });
+
+  // ── PHASE 1: DETERMINISTIC ENGINE ────────────────────────────────────────────
+  update(15, 'Running conflict detection engine...');
+  const { conflicts, hardConstraints } = detectConflicts(family, members);
+
+  update(25, 'Calculating medication absorption windows...');
+  const membersWithMeds = members.map(m => {
+    const ctx = memberContexts.find(c => c.member_id === m.id) || {};
+    return { memberName: m.name, medications: parseMedications(ctx.active_medications || '') };
+  }).filter(m => m.medications.length > 0);
+  const medicationDirectives = generateMedicationDirectives(membersWithMeds);
+
+  update(30, 'Computing One Base, Many Plates plate modifiers...');
+  const memberModifiers = computeMemberModifiers(members);
+
+  update(35, 'Computing ICMR calorie targets per member...');
+  // KEY ICMR INTEGRATION: compute each member's ICMR-NIN RDA calorie target
+  const memberCalorieTargets = {};
+  for (const m of members) {
+    const icmrTarget = getICMRCalorieTarget(m);
+    // Use Supabase-stored daily_calorie_target if available (calculated during profile setup),
+    // otherwise fall back to ICMR lookup
+    memberCalorieTargets[m.name] = {
+      kcal:      m.daily_calorie_target || icmrTarget.kcal,
+      proteinG:  icmrTarget.proteinG,
+      source:    m.daily_calorie_target ? 'profile_calculated' : 'icmr_rda_lookup',
+    };
+  }
+
+  update(38, 'Calculating Harmony Score...');
+  const harmonyScore = calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers);
+
+  // Fasting context
+  const fastingLines = [];
+  for (const ctx of memberContexts) {
+    const days = ctx.fasting_days_this_week || [];
+    if (days.length) fastingLines.push(`${ctx.member_name} fasting on: ${days.join(', ')}`);
+    if (ctx.ekadashi_this_week) fastingLines.push(`${ctx.member_name} observes Ekadashi this week`);
+    if (ctx.festival_fast_this_week) fastingLines.push(`${ctx.member_name} has a festival fast this week`);
+  }
+
+  // Fasting pre-loading rule (ICMR nutrition pre-loading)
+  const fastingPreloadLines = [];
+  for (const ctx of memberContexts) {
+    const fastDays = ctx.fasting_days_this_week || [];
+    if (fastDays.length > 0) {
+      // Pre-load iron/B12 on days before fasting days
+      fastingPreloadLines.push(
+        `FASTING PRE-LOAD (ICMR): ${ctx.member_name} fasts on ${fastDays.join('/')}. ` +
+        `On the day(s) BEFORE each fasting day, increase ${ctx.member_name}'s iron-rich foods ` +
+        `(GLVs 8.07mg/100g, pulses 6.25mg/100g per ICMR Table 1.5) and B12 sources (eggs/dairy) ` +
+        `to compensate for the coming fast-day nutrition gap.`
+      );
+    }
+  }
+
+  // Member summaries — now including ICMR calorie targets
+  const memberSummaries = members.map(m => {
+    const ctx   = memberContexts.find(c => c.member_id === m.id) || {};
+    const mods  = memberModifiers[m.name] || {};
+    const cals  = memberCalorieTargets[m.name];
+    return (
+      `• ${m.name} (${m.age}y ${m.gender}): ` +
+      `diet=${m.dietary_type || 'mixed'}, ` +
+      `goal=${ctx.current_goal_override || m.primary_goal || 'maintain'}, ` +
+      `ICMR_daily_kcal=${cals.kcal}, ICMR_daily_protein=${cals.proteinG}g, ` +
+      `conditions=${(m.health_conditions || []).join('+') || 'none'}, ` +
+      `spice=${m.spice_tolerance || 'medium'}, ` +
+      `feeling="${ctx.feeling_this_week || 'normal'}", ` +
+      `meds="${ctx.active_medications || 'none'}", ` +
+      `pull-before="${mods.pullBefore || 'not required'}", ` +
+      `add="${(mods.additives || []).join('; ') || 'none'}", ` +
+      `withhold="${(mods.withheld || []).join(', ') || 'nothing'}"`
+    );
+  }).join('\n');
+
+  // Week dates
+  const startDate = weekStart ? new Date(weekStart) : getNextMonday();
+  const weekDays  = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const weekDates = weekDays.map((day, i) => {
+    const d = new Date(startDate);
+    d.setDate(d.getDate() + i);
+    return { day, date: d.toISOString().split('T')[0] };
+  });
+
+  // Budget split
+  const now = new Date();
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const split = splitBudget(
+    budget.total_monthly_budget || budget.totalMonthlyBudget,
+    daysInMonth,
+    weeklyContext.eating_out || 'none'
+  );
+  const weeklyBudget = weeklyContext.weekly_budget_override || split.weeklyPerishable;
+
+  const constraintBlock = hardConstraints.length
+    ? hardConstraints.map((c, i) => `${i + 1}. ${c}`).join('\n')
+    : 'No special constraints.';
+
+  const medBlock = medicationDirectives.length
+    ? medicationDirectives.join('\n')
+    : 'No medications this week.';
+
+  const fastingBlock = fastingLines.length ? fastingLines.join('\n') : 'No fasting this week.';
+
+  const fastingPreloadBlock = fastingPreloadLines.length
+    ? fastingPreloadLines.join('\n')
+    : 'No fasting pre-loading required.';
+
+  // ICMR macro context for Gemini
+  const icmrMacroContext =
+    `ICMR-NIN MACRO TARGETS (apply to all meals): ` +
+    `Carbs ${ICMR_MACRO_TARGETS.carbsPercentMin}–${ICMR_MACRO_TARGETS.carbsPercentMax}% of energy | ` +
+    `Protein ${ICMR_MACRO_TARGETS.proteinPercentMin}–${ICMR_MACRO_TARGETS.proteinPercentMax}% | ` +
+    `Fat ${ICMR_MACRO_TARGETS.fatPercentMin}–${ICMR_MACRO_TARGETS.fatPercentMax}% | ` +
+    `Fibre ${ICMR_MACRO_TARGETS.fibreGPer1000Kcal}g/1000 kcal | ` +
+    `Added sugar <${ICMR_MACRO_TARGETS.maxAddedSugarPercentEnergy}% of energy | ` +
+    `Millets ${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_min}–${ICMR_MACRO_TARGETS.milletPercentOfCerealsAdult_max}% of cereal weight | ` +
+    `Cereal:Pulse ratio ${ICMR_MACRO_TARGETS.cerealPulseRatioRecommended}`;
+
+  // ── PHASE 2: GEMINI CALL 1 — STAPLES ────────────────────────────────────────
+  update(45, `Generating monthly staples list within ₹${split.staples}...`);
+
+  const staplesPrompt =
+    `You are a precise Indian grocery planner. Generate a monthly staples list.\n\n` +
+    `FAMILY SIZE: ${members.length} members\n` +
+    `STAPLES BUDGET: ₹${split.staples} (bulk dry goods bought once a month)\n` +
+    `DIETARY BASELINE: ${[...new Set(members.map(m => m.dietary_type || 'mixed'))].join(', ')}\n` +
+    `HEALTH CONDITIONS: ${[...new Set(members.flatMap(m => m.health_conditions || []).filter(Boolean))].join(', ') || 'none'}\n\n` +
+    `ICMR GUIDELINES: Include millets (jowar/bajra/ragi) as 20–30% of cereal weight per ICMR. ` +
+    `Cereal:pulse ratio 3:1 per ICMR Guideline 8. ` +
+    `If any diabetic member: ensure low-GI cereals (oats, barley, millets) in staples.\n\n` +
+    `Include: atta, rice, dal varieties, millets, cooking oil, spices, salt, sugar, dry masalas. ` +
+    `DO NOT include fresh vegetables or fruits.\n\n` +
+    `Return ONLY valid JSON, no markdown, no explanation:\n` +
+    `{"items":[{"name":"Whole Wheat Atta","quantity":"10 kg","estimatedCost":450,"category":"grains"},` +
+    `{"name":"Toor Dal","quantity":"2 kg","estimatedCost":180,"category":"pulses"},` +
+    `{"name":"Jowar","quantity":"2 kg","estimatedCost":120,"category":"millets"}],"totalCost":750}`;
+
+  let staplesResult;
+  try {
+    staplesResult = await callGemini(staplesPrompt, apiKey, 2048);
+  } catch (e) {
+    console.warn('[MealGen] Staples fallback:', e.message);
+    staplesResult = {
+      items: [
+        { name:'Whole Wheat Atta', quantity:'10 kg', estimatedCost:450, category:'grains' },
+        { name:'Basmati Rice',     quantity:'5 kg',  estimatedCost:350, category:'grains' },
+        { name:'Jowar',            quantity:'2 kg',  estimatedCost:120, category:'millets' },
+        { name:'Toor Dal',         quantity:'2 kg',  estimatedCost:180, category:'pulses' },
+      ],
+      totalCost: split.staples,
+    };
+  }
+
+  // ── PHASE 2: GEMINI CALL 2 — WEEKLY MEAL PLAN ───────────────────────────────
+  update(60, 'Building 21 personalised meals with ICMR-calibrated plate-level instructions...');
+
+  const mealPlanPrompt =
+    `You are an elite Indian family nutritionist trained on ICMR-NIN Dietary Guidelines 2024. ` +
+    `Generate a precise 7-day meal plan using evidence-based nutrition science.\n\n` +
+    `WEEK: ${weekDates.map(d => `${d.day} ${d.date}`).join(' | ')}\n` +
+    `FAMILY: ${members.length} members from ${family.state_region || 'India'}\n` +
+    `WEEKLY PERISHABLE BUDGET: ₹${weeklyBudget}\n` +
+    `WEEKDAY COOKING TIME: ${weeklyContext.weekday_cooking_time || 'no_limit'}\n` +
+    `WEEKEND COOKING: ${weeklyContext.weekend_cooking_time || 'no_preference'}\n` +
+    `EATING OUT: ${weeklyContext.eating_out || 'none'}\n` +
+    `MEALS PER DAY: ${family.meals_per_day || '3_meals'}\n\n` +
+    `SPECIAL REQUEST (HIGHEST PRIORITY — override recipe defaults):\n` +
+    `${weeklyContext.special_request || 'None'}\n\n` +
+    `FAMILY MEMBERS (includes ICMR-NIN daily calorie + protein targets per member):\n` +
+    `${memberSummaries}\n\n` +
+    `===ICMR-NIN MACRO NUTRITION TARGETS===\n` +
+    `${icmrMacroContext}\n\n` +
+    `===ABSOLUTE CLINICAL SAFETY CONSTRAINTS — NEVER VIOLATE ANY===\n` +
+    `${constraintBlock}\n\n` +
+    `===MEDICATION ABSORPTION WINDOWS — DETERMINISTIC, NEVER VIOLATE===\n` +
+    `${medBlock}\n\n` +
+    `===FASTING SCHEDULE THIS WEEK===\n` +
+    `${fastingBlock}\n\n` +
+    `===FASTING PRE-LOADING (ICMR nutrition pre-load before fast days)===\n` +
+    `${fastingPreloadBlock}\n\n` +
+    `===ONE BASE, MANY PLATES RULE===\n` +
+    `For each meal: generate ONE base dish for the whole family. ` +
+    `Then specify per-member modifications in memberPlates using the pre-computed plate modifiers above ` +
+    `(pull-before, additives, withheld). You only choose the recipe — clinical logic is pre-computed.\n\n` +
+    `===ICMR GI GUIDANCE===\n` +
+    `Actual measured GI values (ICMR Annexure III DGI_2024): Rice=78 (HIGH), Plain dosa=79 (HIGH), ` +
+    `Wheat chapati=62 (MEDIUM), Idli+sambar=69 (MEDIUM), Toor dal=43 (LOW), Moong dal=42 (LOW), ` +
+    `Chana=38 (LOW), Vada+sambar=37 (LOW). For diabetic members: prefer LOW GI bases.\n\n` +
+    `===OUTPUT FORMAT — RETURN ONLY THIS VALID JSON, NO MARKDOWN===\n` +
+    `{\n` +
+    `  "days": [\n` +
+    `    {\n` +
+    `      "dayName": "Monday",\n` +
+    `      "date": "2026-04-07",\n` +
+    `      "meals": {\n` +
+    `        "breakfast": {\n` +
+    `          "recipeName": "Oats Upma",\n` +
+    `          "estimatedCost": 40,\n` +
+    `          "prepTimeMin": 20,\n` +
+    `          "icmrGI": "low",\n` +
+    `          "memberPlates": {\n` +
+    `            "MemberName": {\n` +
+    `              "portionNote": "1 bowl",\n` +
+    `              "modifications": ["no sugar","add flaxseed"],\n` +
+    `              "additives": ["lemon wedge"],\n` +
+    `              "pullBefore": "",\n` +
+    `              "clinicalWarning": ""\n` +
+    `            }\n` +
+    `          }\n` +
+    `        },\n` +
+    `        "lunch":  { "recipeName": "...", "estimatedCost": 0, "prepTimeMin": 0, "icmrGI": "medium", "memberPlates": {} },\n` +
+    `        "dinner": { "recipeName": "...", "estimatedCost": 0, "prepTimeMin": 0, "icmrGI": "low", "memberPlates": {} }\n` +
+    `      },\n` +
+    `      "fastingMembers": [],\n` +
+    `      "fastingMealSuggestion": ""\n` +
+    `    }\n` +
+    `  ],\n` +
+    `  "conflictsResolved": ["Diabetic member gets low-GI oats upma instead of plain dosa (GI reduced from 79 to 40)"],\n` +
+    `  "nutritionalSummary": {\n` +
+    `    "weeklyHighlights": ["Good iron coverage Mon-Wed via rajma+lemon pairing"],\n` +
+    `    "warnings": []\n` +
+    `  }\n` +
+    `}`;
+
+  let mealPlanResult;
+  try {
+    mealPlanResult = await callGemini(mealPlanPrompt, apiKey, 8192);
+  } catch (e) {
+    throw new Error('Meal plan generation failed: ' + e.message);
+  }
+
+  // ── PHASE 2: GEMINI CALL 3 — BUFFER ─────────────────────────────────────────
+  update(82, 'Optimising ICMR nutritional buffer for dry fruits and seasonal produce...');
+
+  const bufferPrompt =
+    `Generate a monthly Indian dry fruits and seasonal fruits recommendation.\n` +
+    `BUFFER BUDGET: ₹${split.buffer}\n` +
+    `MEMBERS: ${members.map(m => `${m.name}(${m.age}y,${(m.health_conditions||[]).join(',') || 'healthy'})`).join('; ')}\n` +
+    `ICMR GUIDANCE: Include almonds (vitamin E), walnuts (ALA n-3 PUFA per ICMR Guideline 7), ` +
+    `dates (iron 6.58mg/100g per ICMR Table 1.5 nuts category). ` +
+    `For diabetic members prefer low-GI fruits (apple, guava). ` +
+    `Seasonal Indian fruits for maximum cost-benefit.\n` +
+    `Return ONLY valid JSON no markdown:\n` +
+    `{"dryFruits":[{"name":"Almonds","quantity":"200g","estimatedCost":140,"benefit":"Vitamin E, good fats (ICMR Guideline 7)"}],` +
+    `"seasonalFruits":[{"name":"Papaya","weeklyBudget":60,"benefit":"Digestive aid, vitamin C for iron absorption"}],` +
+    `"totalDryFruitCost":140,"weeklyFruitBudget":80}`;
+
+  let bufferResult;
+  try {
+    bufferResult = await callGemini(bufferPrompt, apiKey, 2048);
+  } catch (e) {
+    bufferResult = {
+      dryFruits: [
+        { name:'Almonds', quantity:'200g', estimatedCost: Math.round(split.buffer * 0.4), benefit:'Vitamin E, ALA (ICMR)' },
+        { name:'Dates',   quantity:'200g', estimatedCost: Math.round(split.buffer * 0.3), benefit:'Iron 6.58mg/100g (ICMR)' },
+      ],
+      seasonalFruits: [],
+      totalDryFruitCost: Math.round(split.buffer * 0.7),
+      weeklyFruitBudget: Math.round(split.buffer * 0.3),
+    };
+  }
+
+  update(95, 'Finalising plan and saving...');
+
+  const result = {
+    mealPlan: {
+      days:              mealPlanResult.days || [],
+      conflictsResolved: mealPlanResult.conflictsResolved || [],
+      nutritionalSummary: mealPlanResult.nutritionalSummary || {},
+    },
+    harmonyScore,
+    conflicts,
+    memberCalorieTargets,
+    staplesItems: staplesResult.items || [],
+    bufferItems: [
+      ...(bufferResult.dryFruits || []),
+      ...(bufferResult.seasonalFruits || []).map(f => ({ ...f, estimatedCost: f.weeklyBudget || 0, category: 'fruits' })),
+    ],
+  };
+
+  jobs.set(jobId, { status: 'done', progress: 100, message: 'Plan ready!', result, error: null });
+}
+
+function getNextMonday() {
+  const d = new Date();
+  const day = d.getDay();
+  d.setDate(d.getDate() + (day === 0 ? 1 : 8 - day));
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+module.exports = router;
+
+
+══════════════════════════════════════════════════════════════════
+STEP 5: Modify server/index.js — ADD only these 2 lines
+══════════════════════════════════════════════════════════════════
+
+Find the line where voice routes are mounted, e.g.:
+  app.use('/api/voice', voiceRouter);
+
+AFTER that line, ADD exactly:
+
+const mealGenRouter = require('./routes/mealGen');
+app.use('/api/meal-gen', mealGenRouter);
+
+DO NOT remove or change any existing line.
+
+
+══════════════════════════════════════════════════════════════════
+STEP 6: Create src/pages/MealPlanPage.jsx
+══════════════════════════════════════════════════════════════════
+
+[PASTE THE COMPLETE MealPlanPage.jsx FROM THE ORIGINAL temp.txt HERE — it is unchanged]
+
+The MealPlanPage.jsx frontend code is identical to what was in temp.txt.
+Do not modify it. Paste it exactly.
+
+
+══════════════════════════════════════════════════════════════════
+STEP 7: Modify src/App.jsx — ADD only these lines
+══════════════════════════════════════════════════════════════════
+
+At the top of App.jsx, after the last import, ADD:
+  import MealPlanPage from './pages/MealPlanPage'
+
+Inside <Routes>, ADD:
+  <Route path="/meal-plan" element={<ProtectedRoute><MealPlanPage /></ProtectedRoute>} />
+
+DO NOT remove or modify any existing routes.
+
+
+══════════════════════════════════════════════════════════════════
+STEP 8: Run the development server
+══════════════════════════════════════════════════════════════════
+
+Run: npm run dev
+
+Both Vite frontend AND Express backend should start.
+Report any build errors EXACTLY as shown — do not guess fixes.
+
+IMPORTANT REMINDERS:
+- Do NOT split any single file into multiple files
+- server/engine/ folder must be INSIDE server/ (not inside src/)
+- The 5 engine files must all be in server/engine/
+- The routes file must be at server/routes/mealGen.js
+- icmrConstants.js must be at server/engine/icmrConstants.js
+- If you get "Cannot find module './icmrConstants'" errors, check the path is exactly require('./icmrConstants') inside conflict.js and obmp.js
