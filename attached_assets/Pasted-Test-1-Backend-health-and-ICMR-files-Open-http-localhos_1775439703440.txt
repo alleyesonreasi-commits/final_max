@@ -1,0 +1,33 @@
+Test 1 — Backend health and ICMR files
+Open http://localhost:5000/api/health in browser.
+Expected: {"status":"ok","gemini":"configured"}. Then check the terminal — you should see 5 ICMR file lines, all showing ✓ found. If any show ✗ MISSING, upload the missing file to server/engine/icmr/.
+PASS ✅ / FAIL ❌
+Test 2 — Navigate to Meal Plan
+From Dashboard, click "Generate Plan" or navigate to /meal-plan directly.
+Expected: You see the Monthly Budget setup screen (asking for ₹ amount). If you see a blank page or crash, check browser console for errors and share them.
+PASS ✅ / FAIL ❌
+Test 3 — Set monthly budget
+Enter 10000 in the budget field and click "Confirm Budget & Continue."
+Expected: Budget splits appear (Staples ₹4000, Perishables ₹5000, Buffer ₹1000), then you proceed to the weekly context form.
+PASS ✅ / FAIL ❌
+Test 4 — Weekly context form
+Fill in the form: Eating Out = None, Cooking Time = No Limit. Expand at least one family member and fill in their feeling field. Click "Save & Generate My Meal Plan."
+Expected: You see the generation screen with a progress bar that advances through stages: "Running conflict detection... Calculating medication windows... Loading ICMR supplementary context... Building 21 meals..."
+PASS ✅ / FAIL ❌
+Test 5 — Generation completes
+Wait 30–90 seconds.
+Expected: Page transitions to the plan view showing a Harmony Score number, 7-day tab strip, and 3 meal cards (Breakfast / Lunch / Dinner) for the current day with recipe names.
+PASS ✅ / FAIL ❌
+Test 6 — Per-member plates visible
+Click any meal card (e.g., Lunch).
+Expected: Below the recipe name, you see per-member sections — each showing modifications, additives, or clinical warnings specific to that member. If a member has diabetes, you should see GI-related notes. If a member has anaemia, you should see the tea-1-hour warning.
+PASS ✅ / FAIL ❌
+Test 7 — Supabase data saved correctly
+Go to Supabase → Table Editor → meal_plans. You should see 1 row with generation_status = done and a days JSONB column with a valid 7-day array. Check grocery_lists — should have 2 rows (staples + buffer).
+PASS ✅ / FAIL ❌
+Test 8 — Second generation (regenerate)
+Click "Regenerate" on the plan view. Fill the form again with a different special request (e.g., "More protein this week"). Generate again.
+Expected: A new plan appears. meal_plans in Supabase now has 2 rows.
+PASS ✅ / FAIL ❌
+
+All 8 pass? Meal generation is confirmed working. Come back and we'll build the Grocery List page next.
