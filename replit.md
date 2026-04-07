@@ -53,7 +53,9 @@ src/
 │   ├── GroceryPage.jsx           # Grocery + Pantry (shopping list ↔ pantry toggle, CRUD, budget tracking)
 │   ├── ChatPage.jsx              # AI Chat (voice overlay, Sarvam STT/TTS, quick chips, chat history)
 │   ├── ProfilePage.jsx           # Editable family profile (household settings, members, account)
-│   ├── ClinicalInsightsPage.jsx  # Clinical insights (BMI, nutritional gaps, medication timeline, harmony score, weekly trends)
+│   ├── ClinicalInsightsPage.jsx  # Clinical insights (BMI, nutritional gaps, medication timeline, harmony score, weekly trends, NutritionalDebtLedger, MedicationGuardrailTimeline, NutritionalShadowWarning, MealLogForm)
+│   ├── FoodScannerPage.jsx       # Gemini Vision food scanner (photograph meal → AI estimates nutrition, log to nutrition logs)
+│   ├── PantryScanPage.jsx        # Gemini Vision pantry scanner (photograph fridge → AI detects ingredients, add to pantry)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
 ├── App.jsx                       # Router + route definitions + BottomNav wiring
 ├── main.jsx                      # React entry point
@@ -87,6 +89,17 @@ supabase/
 - `PATCH /api/pantry/:id` — Update pantry item (auth required)
 - `DELETE /api/pantry/:id` — Delete pantry item (auth required)
 - `POST /api/meal-gen/adjust-remaining` — Adjust remaining days after off-plan meal (Gemini)
+- `GET /api/health-logs` — Health logs (weight, blood sugar, BP) for family
+- `POST /api/health-logs` — Log a health reading
+- `GET /api/nutrition-logs` — Today's nutrition logs for family
+- `POST /api/nutrition-logs` — Log a meal's nutrition
+- `POST /api/nutrition/food-scan` — Gemini Vision food scan (auth required, base64 image)
+- `POST /api/pantry/scan-image` — Gemini Vision pantry scan (auth required, base64 image)
+- `GET /api/leftovers` — List active leftovers for family
+- `POST /api/leftovers` — Add a leftover item with expiry
+- `PATCH /api/leftovers/:id` — Mark leftover as used (family-scoped)
+- `GET /api/meal-feedback/:mealPlanId` — Get feedback for a meal plan
+- `POST /api/meal-feedback` — Submit like/dislike/skip for a meal (upsert)
 
 ## Environment Variables (Replit Secrets)
 - `VITE_SUPABASE_URL` — Supabase project URL
@@ -110,6 +123,8 @@ supabase/
 | `/profile` | Protected | ProfilePage | Yes |
 | `/health` | Protected | ClinicalInsightsPage | Yes |
 | `/recipes` | Protected | RecipesPage | Yes |
+| `/scanner` | Protected | FoodScannerPage | Yes |
+| `/pantry-scan` | Protected | PantryScanPage | Yes |
 | `/` & `/*` | — | Redirect to login/dashboard | No |
 
 ## AI Models (permanent — do not change)
@@ -140,7 +155,7 @@ npm start       # Production server (serves dist/ + API on 5000)
 ```
 
 ## Database
-- SQL migration order: schema.sql → migration_weekly_contexts_budgets.sql → migration_meal_plans.sql → migration_chat_messages.sql
+- SQL migration order: schema.sql → migration_weekly_contexts_budgets.sql → migration_meal_plans.sql → migration_chat_messages.sql → migration_audit_tables.sql
 - All migrations have been applied (tables exist in Supabase)
 - RLS enabled: users can only read/write their own data
 - Backend uses `supabaseAdmin` (service role key) for meal plan saves
@@ -158,6 +173,10 @@ npm start       # Production server (serves dist/ + API on 5000)
 | `member_weekly_contexts` | Per-member weekly context (goals, weight, medications, fasting, tiffin) |
 | `chat_messages` | AI chat history (per-user, per-session) |
 | `pantry_items` | Family pantry inventory (item, quantity, category, availability) |
+| `health_logs` | Per-member health readings (weight, blood sugar, BP, symptoms) |
+| `nutrition_logs` | Per-member daily meal nutrition logs (calories, protein, carbs, fat) |
+| `leftover_items` | Family leftover tracking (ingredient, quantity, expiry, used-up flag) |
+| `meal_feedback` | Meal feedback (like/dislike/skip per meal per day, per plan) |
 
 ## Bug Fixes Applied
 1. **Grocery perishables user_id null crash** — Added null-safe guard in `grocery.js` STEP 6; skips DB save if no user_id found instead of crashing with NOT NULL violation
@@ -169,6 +188,18 @@ npm start       # Production server (serves dist/ + API on 5000)
 1. **Pantry Scan (Feature A)** — GroceryPage has Shopping List ↔ My Pantry toggle. Pantry CRUD with categories. Available pantry items auto-injected into meal generation prompt for zero-waste priority.
 2. **Nutritional Debt Tracking (Feature B)** — ClinicalInsightsPage shows Weekly Wellness Trends: bar chart of harmony scores across last 8 plans, trend indicator (↑↓ vs previous week), conflicts resolved per week.
 3. **Off-plan Meal Logging (Feature C)** — Chat AI detects off-plan meals (e.g., "I had biryani at a wedding"), shows amber banner offering to adjust remaining meals. Calls Gemini to lighten next 1-2 days in Supabase meal plan.
+
+## 8-Discrepancy Audit (April 2026)
+1. **ClinicalInsightsPage** — Added NutritionalDebtLedger (actual intake vs ICMR bars), MedicationGuardrailTimeline (drug-food rules), NutritionalShadowWarning (genetic risk patterns), MealLogForm (quick meal logging), link to Food Scanner.
+2. **Food Scanner + Pantry Scanner** — FoodScannerPage (/scanner) and PantryScanPage (/pantry-scan) with Gemini Vision, auth-protected, hardened response parsing.
+3. **Leftover Tracker** — LeftoverTracker component in GroceryPage with add/mark-used/expiry tracking, link to Pantry Scanner.
+4. **Weekly Context UX** — Already implemented (No Changes fast path in context_review state).
+5. **Harmony Score Full Breakdown** — Removed .slice(0,2) limit on deductions/additions in MealPlanPage, shows all items with scroll.
+6. **Health Conditions Expanded** — FamilySetup HEALTH_CONDITIONS: added Type 1 Diabetes, 3 pregnancy trimesters, 2 breastfeeding stages, 5 CKD stages (11 new options).
+7. **Recipe Member Modifications** — Already implemented (inline step warnings + Family Plate Summary in RecipePage).
+8. **Meal Feedback** — Like/dislike/skip buttons on each meal card in MealPlanPage with persistence via /api/meal-feedback.
+- **New DB tables**: health_logs, nutrition_logs, leftover_items, meal_feedback (migration: migration_audit_tables.sql)
+- **IMPORTANT**: User must run `supabase/migration_audit_tables.sql` in Supabase SQL Editor before new features work.
 
 ## DO NOT MODIFY
 - AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, ProtectedRoute.jsx

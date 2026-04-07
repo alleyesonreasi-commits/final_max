@@ -11,6 +11,14 @@ import {
 const glass    = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
 const glassDark= 'bg-slate-800/85 backdrop-blur-xl border border-white/10 rounded-[20px]'
 
+async function apiFetch(path, opts = {}) {
+  const { data: { session } } = await supabase.auth.getSession()
+  return fetch(path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}`, ...(opts.headers || {}) }
+  })
+}
+
 const Bg = () => (
   <div className="fixed inset-0 -z-10 overflow-hidden">
     <div className="absolute inset-0 bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]"/>
@@ -342,14 +350,246 @@ function MemberCard({ m }) {
   )
 }
 
+const ICMR_TARGETS = { calories: 2000, protein_g: 60, carbs_g: 300, fat_g: 65 }
+
+const DRUG_RULES = {
+  metformin:      { color: 'blue',   rule: 'Must take WITH food. No high-sugar meals in same slot.' },
+  glycomet:       { color: 'blue',   rule: 'Must take WITH food. No high-sugar meals in same slot.' },
+  iron:           { color: 'red',    rule: 'Avoid dairy/tea 2 hrs before & after. Pair with Vitamin C.' },
+  ferrous:        { color: 'red',    rule: 'Avoid dairy/tea 2 hrs before & after. Pair with Vitamin C.' },
+  levothyroxine:  { color: 'amber',  rule: '30–60 min BEFORE first meal. No soy/dairy at breakfast.' },
+  eltroxin:       { color: 'amber',  rule: '30–60 min BEFORE first meal. No soy/dairy at breakfast.' },
+  thyronorm:      { color: 'amber',  rule: '30–60 min BEFORE first meal. No soy/dairy at breakfast.' },
+  warfarin:       { color: 'purple', rule: 'Consistent Vitamin K weekly. No sudden leafy-green spikes.' },
+  amlodipine:     { color: 'green',  rule: 'ZERO grapefruit. Reinforced salt restriction.' },
+}
+
+const DRUG_COLORS = {
+  blue:   { bg: 'bg-blue-50', border: 'border-blue-200', text: 'text-blue-700', label: 'text-blue-600' },
+  red:    { bg: 'bg-red-50', border: 'border-red-200', text: 'text-red-700', label: 'text-red-600' },
+  amber:  { bg: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-700', label: 'text-amber-600' },
+  purple: { bg: 'bg-purple-50', border: 'border-purple-200', text: 'text-purple-700', label: 'text-purple-600' },
+  green:  { bg: 'bg-green-50', border: 'border-green-200', text: 'text-green-700', label: 'text-green-600' },
+}
+
+function NutritionalDebtLedger({ memberInsights, nutritionLogs }) {
+  const nutrients = [
+    { key: 'calories', label: 'Calories', unit: 'kcal', target: ICMR_TARGETS.calories, color: 'bg-amber-400' },
+    { key: 'protein_g', label: 'Protein', unit: 'g', target: ICMR_TARGETS.protein_g, color: 'bg-blue-500' },
+    { key: 'carbs_g', label: 'Carbs', unit: 'g', target: ICMR_TARGETS.carbs_g, color: 'bg-green-500' },
+    { key: 'fat_g', label: 'Fat', unit: 'g', target: ICMR_TARGETS.fat_g, color: 'bg-purple-500' },
+  ]
+
+  return (
+    <div className={glass + ' p-5'}>
+      <div className="flex items-center gap-2 mb-1">
+        <span className="text-lg">📊</span>
+        <h2 className="font-black text-slate-800 text-base">Nutritional Debt Ledger</h2>
+      </div>
+      <p className="text-xs text-slate-400 mb-5">Today's actual intake vs ICMR-NIN daily targets</p>
+
+      {memberInsights.map(m => {
+        const logs = nutritionLogs.filter(l => l.member_id === m.id)
+        const totals = logs.reduce((acc, l) => ({
+          calories: acc.calories + (l.calories || 0),
+          protein_g: acc.protein_g + (Number(l.protein_g) || 0),
+          carbs_g: acc.carbs_g + (Number(l.carbs_g) || 0),
+          fat_g: acc.fat_g + (Number(l.fat_g) || 0),
+        }), { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0 })
+
+        return (
+          <div key={m.id} className="mb-5">
+            <p className="font-bold text-slate-700 text-sm mb-3">{m.name}</p>
+            {nutrients.map(n => {
+              const actual = Math.round(totals[n.key] || 0)
+              const target = m.kcal && n.key === 'calories' ? m.kcal : n.target
+              const pct = Math.min(100, Math.round((actual / target) * 100))
+              const isDeficit = pct < 70
+              return (
+                <div key={n.key} className="mb-2.5">
+                  <div className="flex justify-between mb-1">
+                    <span className="text-xs text-slate-500">{n.label}</span>
+                    <span className={`text-xs font-bold ${isDeficit ? 'text-red-500' : 'text-green-600'}`}>
+                      {actual}{n.unit} / {target}{n.unit} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full transition-all duration-500 ${isDeficit ? 'bg-red-400' : n.color}`}
+                      style={{ width: `${pct}%` }}/>
+                  </div>
+                  {isDeficit && <p className="text-[10px] text-red-500 mt-0.5">Deficit — {target - actual}{n.unit} remaining today</p>}
+                </div>
+              )
+            })}
+          </div>
+        )
+      })}
+
+      {nutritionLogs.length === 0 && (
+        <p className="text-slate-400 text-sm text-center py-4">No meals logged today. Log a meal below to see your nutritional status.</p>
+      )}
+    </div>
+  )
+}
+
+function MedicationGuardrailTimeline({ memberInsights }) {
+  const memberMeds = memberInsights.filter(m => {
+    const medText = (m.medSlots || []).map(s => s.medication).join(' ')
+    return medText.trim().length > 0
+  })
+  if (memberMeds.length === 0) return null
+
+  return (
+    <div className={glass + ' p-5'}>
+      <div className="flex items-center gap-2 mb-1">
+        <Pill size={18} className="text-purple-500"/>
+        <h2 className="font-black text-slate-800 text-base">Medication Guardrail Timeline</h2>
+      </div>
+      <p className="text-xs text-slate-400 mb-5">Hardcoded drug-food interaction rules (deterministic, not AI)</p>
+
+      {memberMeds.map(m => {
+        const medText = (m.medSlots || []).map(s => s.medication).join(' ').toLowerCase()
+        const matched = Object.entries(DRUG_RULES).filter(([drug]) => medText.includes(drug))
+
+        return (
+          <div key={m.id} className="mb-5">
+            <p className="font-bold text-slate-700 text-sm mb-2">{m.name}</p>
+            <p className="text-slate-400 text-[10px] mb-2">Medications: {(m.medSlots || []).map(s => s.medication).join(', ')}</p>
+            {matched.length === 0 && <p className="text-slate-400 text-xs">No known drug-food interactions detected.</p>}
+            {matched.map(([drug, info]) => {
+              const dc = DRUG_COLORS[info.color] || DRUG_COLORS.blue
+              return (
+                <div key={drug} className={`${dc.bg} border ${dc.border} rounded-2xl p-3 mb-2 flex items-start gap-2.5`}>
+                  <AlertTriangle size={14} className={`${dc.label} mt-0.5 shrink-0`}/>
+                  <div>
+                    <p className={`${dc.label} font-black text-xs capitalize`}>{drug}</p>
+                    <p className="text-slate-600 text-xs mt-0.5">{info.rule}</p>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function NutritionalShadowWarning({ memberInsights }) {
+  const shadows = []
+  const adults = memberInsights.filter(m => parseInt(m.age) >= 18)
+  const children = memberInsights.filter(m => parseInt(m.age) < 18)
+
+  adults.forEach(adult => {
+    const conditions = adult.health_conditions || []
+    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes') || conditions.includes('diabetes_type_1')) {
+      children.forEach(child => {
+        shadows.push({ adult: adult.name, child: child.name, risk: 'Type 2 Diabetes', tip: `Meals calibrated to lower-GI options preemptively for ${child.name}` })
+      })
+    }
+    if (conditions.includes('hypertension')) {
+      children.forEach(child => {
+        shadows.push({ adult: adult.name, child: child.name, risk: 'Hypertension', tip: `Salt moderated in base dishes — protective for ${child.name} long-term` })
+      })
+    }
+  })
+
+  if (shadows.length === 0) return null
+
+  return (
+    <div className="bg-red-50/70 backdrop-blur-xl border border-red-200 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.05)] p-5">
+      <div className="flex items-center gap-2 mb-1">
+        <span className="text-lg">🧬</span>
+        <h2 className="font-black text-slate-800 text-base">Nutritional Shadow Warning</h2>
+      </div>
+      <p className="text-xs text-slate-400 mb-4">Family genetic risk patterns detected. NutriNext preemptively adjusts children's meals.</p>
+      {shadows.map((s, i) => (
+        <div key={i} className="bg-red-100/60 border border-red-200 rounded-2xl p-3.5 mb-2">
+          <p className="text-red-700 font-bold text-xs">🔗 {s.adult} has {s.risk} → {s.child} is at genetic risk</p>
+          <p className="text-slate-600 text-xs mt-1">✅ {s.tip}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function MealLogForm({ memberInsights, onLogged }) {
+  const [newLog, setNewLog] = useState({ member_id: '', food_description: '', calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: 'lunch' })
+  const [logError, setLogError] = useState('')
+  const [logSuccess, setLogSuccess] = useState('')
+
+  useEffect(() => {
+    if (memberInsights.length > 0 && !newLog.member_id) setNewLog(l => ({ ...l, member_id: memberInsights[0].id }))
+  }, [memberInsights])
+
+  async function logMeal(e) {
+    e.preventDefault()
+    setLogError(''); setLogSuccess('')
+    if (!newLog.member_id || !newLog.food_description) { setLogError('Select member and enter food description'); return }
+    const res = await apiFetch('/api/nutrition-logs', { method: 'POST', body: JSON.stringify(newLog) })
+    if (res.ok) {
+      setLogSuccess('Meal logged!')
+      setNewLog(l => ({ ...l, food_description: '', calories: '', protein_g: '', carbs_g: '', fat_g: '' }))
+      if (onLogged) onLogged()
+    } else {
+      const d = await res.json()
+      setLogError(d.error || 'Failed to log')
+    }
+  }
+
+  return (
+    <div className={glass + ' p-5'}>
+      <div className="flex items-center gap-2 mb-4">
+        <span className="text-lg">🍽️</span>
+        <h2 className="font-black text-slate-800 text-base">Log Today's Meal</h2>
+      </div>
+      <form onSubmit={logMeal} className="space-y-3">
+        <select value={newLog.member_id} onChange={e => setNewLog(l => ({ ...l, member_id: e.target.value }))}
+          className="w-full px-4 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40">
+          <option value="">Select member</option>
+          {memberInsights.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+        <select value={newLog.meal_type} onChange={e => setNewLog(l => ({ ...l, meal_type: e.target.value }))}
+          className="w-full px-4 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40">
+          {['breakfast','lunch','dinner','snack'].map(t => <option key={t} value={t}>{t}</option>)}
+        </select>
+        <input placeholder="Food description (e.g. Rajma Chawal, 1 plate)" value={newLog.food_description}
+          onChange={e => setNewLog(l => ({ ...l, food_description: e.target.value }))}
+          className="w-full px-4 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"/>
+        <div className="grid grid-cols-4 gap-2">
+          {[['calories','Kcal'],['protein_g','Protein(g)'],['carbs_g','Carbs(g)'],['fat_g','Fat(g)']].map(([k, lbl]) => (
+            <input key={k} placeholder={lbl} type="number" value={newLog[k]}
+              onChange={e => setNewLog(l => ({ ...l, [k]: e.target.value }))}
+              className="px-3 py-2.5 rounded-xl border border-white/50 bg-white/60 text-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"/>
+          ))}
+        </div>
+        {logError && <p className="text-red-500 text-xs">{logError}</p>}
+        {logSuccess && <p className="text-green-600 text-xs font-bold">{logSuccess}</p>}
+        <button type="submit"
+          className="w-full py-3 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white font-bold text-sm">
+          Log Meal
+        </button>
+      </form>
+    </div>
+  )
+}
+
 export default function ClinicalInsightsPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const [data,    setData]    = useState(null)
   const [loading, setLoading] = useState(true)
   const [error,   setError]   = useState('')
+  const [nutritionLogs, setNutritionLogs] = useState([])
 
   useEffect(() => { if (user) load() }, [user])
+
+  async function loadNutritionLogs() {
+    try {
+      const res = await apiFetch('/api/nutrition-logs')
+      if (res.ok) { const d = await res.json(); setNutritionLogs(d.logs || []) }
+    } catch (_) {}
+  }
 
   async function load() {
     setLoading(true); setError('')
@@ -362,6 +602,7 @@ export default function ClinicalInsightsPage() {
       const json = await res.json()
       if (json.error) throw new Error(json.error)
       setData(json)
+      loadNutritionLogs()
     } catch (e) {
       setError(e.message)
     } finally {
@@ -475,6 +716,22 @@ export default function ClinicalInsightsPage() {
           <p className="text-sm font-black text-slate-700 mb-3 px-1">Member Health Analysis</p>
           <div className="space-y-3">
             {memberInsights.map(m => <MemberCard key={m.id} m={m}/>)}
+          </div>
+        </div>
+
+        <NutritionalShadowWarning memberInsights={memberInsights}/>
+        <MedicationGuardrailTimeline memberInsights={memberInsights}/>
+
+        <MealLogForm memberInsights={memberInsights} onLogged={loadNutritionLogs}/>
+        <NutritionalDebtLedger memberInsights={memberInsights} nutritionLogs={nutritionLogs}/>
+
+        <div className={`${glass} p-4 flex gap-3`}>
+          <span className="text-lg">📷</span>
+          <div className="flex-1">
+            <p className="text-xs font-bold text-slate-700 mb-1">Scan Your Food</p>
+            <p className="text-xs text-slate-400 mb-2">Use AI vision to detect food and estimate nutrition from a photo.</p>
+            <button onClick={() => navigate('/scanner')}
+              className="text-xs font-black text-[#00C58A] hover:underline">Open Food Scanner →</button>
           </div>
         </div>
 

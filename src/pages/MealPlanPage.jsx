@@ -5,7 +5,8 @@ import { useAuth } from '../contexts/AuthContext'
 import {
   ChefHat, Wallet, Calendar, Pencil, CheckCircle2,
   Loader2, Users, RefreshCw, ShoppingCart, ArrowRight,
-  ChevronDown, ChevronUp, Shield, AlertTriangle, Clock
+  ChevronDown, ChevronUp, Shield, AlertTriangle, Clock,
+  ThumbsUp, ThumbsDown, SkipForward
 } from 'lucide-react'
 
 function getCurrentWeekStart() {
@@ -71,8 +72,37 @@ export default function MealPlanPage() {
   const [saveError,    setSaveError]    = useState('')
   const [expandedMember, setExpandedMember] = useState(null)
   const [activeDay,    setActiveDay]    = useState(0)
+  const [feedback,     setFeedback]    = useState({})
   const pollRef = useRef(null)
   useEffect(() => { if (user) load() }, [user])
+
+  async function loadFeedback(planId) {
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch(`/api/meal-feedback/${planId}`, {
+        headers: { Authorization: `Bearer ${session?.access_token}` }
+      })
+      if (res.ok) {
+        const d = await res.json()
+        const fb = {};
+        (d.feedback || []).forEach(f => { fb[`${f.day_index}_${f.meal_type}`] = f })
+        setFeedback(fb)
+      }
+    } catch (_) {}
+  }
+
+  async function submitFeedback(dayIndex, mealType, liked, skipReason) {
+    const key = `${dayIndex}_${mealType}`
+    setFeedback(prev => ({ ...prev, [key]: { liked, skip_reason: skipReason } }))
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      await fetch('/api/meal-feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ meal_plan_id: mealPlan?.id, day_index: dayIndex, meal_type: mealType, liked, skip_reason: skipReason })
+      })
+    } catch (_) {}
+  }
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
 
   async function load() {
@@ -106,6 +136,7 @@ export default function MealPlanPage() {
 
     if (plans && plans.length > 0) {
       setMealPlan(plans[0])
+      loadFeedback(plans[0].id)
       const { data: lists } = await supabase
         .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
       setGroceryLists(lists || [])
@@ -296,6 +327,7 @@ export default function MealPlanPage() {
 
       if (plans && plans.length > 0) {
         setMealPlan(plans[0])
+        loadFeedback(plans[0].id)
         const { data: lists } = await supabase
           .from('grocery_lists').select('*').eq('meal_plan_id', plans[0].id)
         setGroceryLists(lists || [])
@@ -705,12 +737,12 @@ export default function MealPlanPage() {
                   {harmony.score||80}
                 </span>
               </div>
-              <div className="flex-1 space-y-1.5">
-                {(harmony.deductions||[]).slice(0,2).map((d,i)=>(
-                  <p key={i} className="text-xs text-red-400">−{d.points} {d.reason}</p>
+              <div className="flex-1 space-y-1.5 max-h-40 overflow-y-auto">
+                {(harmony.deductions||[]).map((d,i)=>(
+                  <p key={`d${i}`} className="text-xs text-red-400">−{d.points} {d.reason}</p>
                 ))}
-                {(harmony.additions||[]).slice(0,2).map((a,i)=>(
-                  <p key={i} className="text-xs text-green-400">+{a.points} {a.reason}</p>
+                {(harmony.additions||[]).map((a,i)=>(
+                  <p key={`a${i}`} className="text-xs text-green-400">+{a.points} {a.reason}</p>
                 ))}
               </div>
             </div>
@@ -783,6 +815,28 @@ export default function MealPlanPage() {
                     🌙 {dayData.fastingMembers.join(', ')} fasting — {dayData.fastingMealSuggestion}
                   </p>
                 )}
+                {(() => {
+                  const fbKey = `${activeDay}_${mealType}`
+                  const fb = feedback[fbKey]
+                  return (
+                    <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100"
+                      onClick={e => e.stopPropagation()}>
+                      <span className="text-[10px] text-slate-400 font-bold mr-auto">Rate this meal:</span>
+                      <button onClick={e => { e.preventDefault(); submitFeedback(activeDay, mealType, true) }}
+                        className={`p-2 rounded-xl transition-all ${fb?.liked === true ? 'bg-green-100 text-green-600 scale-110' : 'bg-slate-50 text-slate-400 hover:bg-green-50 hover:text-green-500'}`}>
+                        <ThumbsUp size={14}/>
+                      </button>
+                      <button onClick={e => { e.preventDefault(); submitFeedback(activeDay, mealType, false) }}
+                        className={`p-2 rounded-xl transition-all ${fb?.liked === false && !fb?.skip_reason ? 'bg-red-100 text-red-600 scale-110' : 'bg-slate-50 text-slate-400 hover:bg-red-50 hover:text-red-500'}`}>
+                        <ThumbsDown size={14}/>
+                      </button>
+                      <button onClick={e => { e.preventDefault(); submitFeedback(activeDay, mealType, false, 'skipped') }}
+                        className={`p-2 rounded-xl transition-all ${fb?.skip_reason === 'skipped' ? 'bg-amber-100 text-amber-600 scale-110' : 'bg-slate-50 text-slate-400 hover:bg-amber-50 hover:text-amber-500'}`}>
+                        <SkipForward size={14}/>
+                      </button>
+                    </div>
+                  )
+                })()}
               </button>
             )
           }) : (

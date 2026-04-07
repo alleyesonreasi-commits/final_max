@@ -10,7 +10,7 @@ const app = express()
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } })
 
 app.use(cors())
-app.use(express.json({ limit: '5mb' }))
+app.use(express.json({ limit: '10mb' }))
 
 const SARVAM_KEY = process.env.SARVAM_API_KEY
 const GEMINI_KEY = process.env.GEMINI_API_KEY
@@ -410,6 +410,251 @@ app.delete('/api/pantry/:id', async (req, res) => {
     if (e) throw e
     res.json({ deleted: true })
   } catch(e) { res.status(500).json({ error: e.message }) }
+})
+
+// ── SERVICE AUTH HELPER ────────────────────────────────────────────────────────
+async function getServiceAuth(req) {
+  const token = (req.headers.authorization || '').replace('Bearer ', '')
+  if (!token) return { error: 'No auth token' }
+  const { createClient } = require('@supabase/supabase-js')
+  const client = createClient(process.env.VITE_SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY)
+  const { data: { user } } = await client.auth.getUser(token)
+  if (!user) return { error: 'Invalid token' }
+  const { data: family } = await client.from('families').select('id').eq('user_id', user.id).single()
+  if (!family) return { error: 'No family' }
+  return { client, user, family }
+}
+
+// ── HEALTH LOGS ──────────────────────────────────────────────────────────────
+app.get('/api/health-logs', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const memberId = req.query.memberId
+    let query = auth.client.from('health_logs').select('*').eq('family_id', auth.family.id).order('log_date', { ascending: false }).limit(30)
+    if (memberId) query = query.eq('member_id', memberId)
+    const { data, error } = await query
+    if (error) throw error
+    res.json({ logs: data || [] })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post('/api/health-logs', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const { member_id, weight_kg, blood_sugar, blood_pressure_systolic, blood_pressure_diastolic, symptoms } = req.body
+    if (!member_id) return res.status(400).json({ error: 'member_id required' })
+    const { data: memberCheck } = await auth.client.from('family_members').select('id').eq('id', member_id).eq('family_id', auth.family.id).maybeSingle()
+    if (!memberCheck) return res.status(403).json({ error: 'Member does not belong to your family' })
+    const { data, error } = await auth.client.from('health_logs').insert({
+      family_id: auth.family.id, member_id,
+      log_date: new Date().toISOString().split('T')[0],
+      weight_kg: weight_kg || null, blood_sugar: blood_sugar || null,
+      blood_pressure_systolic: blood_pressure_systolic || null,
+      blood_pressure_diastolic: blood_pressure_diastolic || null,
+      symptoms: symptoms || []
+    }).select().single()
+    if (error) throw error
+    res.json({ log: data })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── NUTRITION LOGS ────────────────────────────────────────────────────────────
+app.get('/api/nutrition-logs', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const today = new Date().toISOString().split('T')[0]
+    const { data, error } = await auth.client.from('nutrition_logs').select('*')
+      .eq('family_id', auth.family.id).eq('log_date', today).order('created_at', { ascending: false })
+    if (error) throw error
+    res.json({ logs: data || [] })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post('/api/nutrition-logs', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const { member_id, meal_type, food_description, calories, protein_g, carbs_g, fat_g } = req.body
+    if (!member_id || !food_description) return res.status(400).json({ error: 'member_id and food_description required' })
+    const { data: memberCheck } = await auth.client.from('family_members').select('id').eq('id', member_id).eq('family_id', auth.family.id).maybeSingle()
+    if (!memberCheck) return res.status(403).json({ error: 'Member does not belong to your family' })
+    const { data, error } = await auth.client.from('nutrition_logs').insert({
+      family_id: auth.family.id, member_id, log_date: new Date().toISOString().split('T')[0],
+      meal_type: meal_type || 'snack', food_description,
+      calories: calories || 0, protein_g: protein_g || 0, carbs_g: carbs_g || 0, fat_g: fat_g || 0,
+      source: 'manual'
+    }).select().single()
+    if (error) throw error
+    res.json({ log: data })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── FOOD SCANNER (Gemini Vision) ──────────────────────────────────────────────
+app.post('/api/nutrition/food-scan', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const { imageBase64, mimeType } = req.body
+    if (!imageBase64) return res.status(400).json({ error: 'imageBase64 required' })
+    if (!GEMINI_KEY) return res.status(500).json({ error: 'GEMINI_API_KEY not set' })
+
+    const prompt = `You are an expert Indian nutritionist analyzing a food photo. 
+Identify all visible food items in this image. For each item, estimate:
+- Food name (use common Indian names where applicable)
+- Approximate serving size as visible in the image
+- Estimated calories, protein (g), carbs (g), fat (g)
+
+Return ONLY a JSON object like:
+{
+  "items": [
+    {"name": "Dal Tadka", "serving": "1 katori (150ml)", "calories": 180, "protein": 9, "carbs": 25, "fat": 5},
+    {"name": "Roti", "serving": "2 pieces (60g)", "calories": 160, "protein": 5, "carbs": 32, "fat": 2}
+  ],
+  "total": {"calories": 340, "protein": 14, "carbs": 57, "fat": 7},
+  "confidence": "medium"
+}`
+
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_KEY}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [
+          { inline_data: { mime_type: mimeType || 'image/jpeg', data: imageBase64 } },
+          { text: prompt }
+        ]}],
+        generationConfig: { temperature: 0.3, maxOutputTokens: 1024 }
+      })
+    })
+    if (!response.ok) return res.status(502).json({ error: 'AI service unavailable' })
+    const data = await response.json()
+    if (data.error) return res.status(502).json({ error: data.error.message || 'AI error' })
+    let text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    if (!text) return res.status(502).json({ error: 'No response from AI' })
+    text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
+    try { res.json(JSON.parse(text)) } catch (_) { res.status(502).json({ error: 'Could not parse AI response. Try again.' }) }
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── PANTRY VISION (Gemini Vision) ─────────────────────────────────────────────
+app.post('/api/pantry/scan-image', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const { imageBase64, mimeType } = req.body
+    if (!imageBase64) return res.status(400).json({ error: 'imageBase64 required' })
+    if (!GEMINI_KEY) return res.status(500).json({ error: 'GEMINI_API_KEY not set' })
+
+    const prompt = `You are analyzing a photo of a kitchen pantry, fridge, or food storage area. 
+Identify all visible food ingredients and estimate approximate quantities.
+Use common Indian ingredient names where applicable.
+
+Return ONLY a JSON object like:
+{
+  "detected": [
+    {"item": "Onions", "estimated_qty": "500g", "unit": "g", "quantity": 500},
+    {"item": "Tomatoes", "estimated_qty": "4 pieces", "unit": "pieces", "quantity": 4}
+  ],
+  "confidence": "high"
+}`
+
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_KEY}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [
+          { inline_data: { mime_type: mimeType || 'image/jpeg', data: imageBase64 } },
+          { text: prompt }
+        ]}],
+        generationConfig: { temperature: 0.2, maxOutputTokens: 1024 }
+      })
+    })
+    if (!response.ok) return res.status(502).json({ error: 'AI service unavailable' })
+    const data = await response.json()
+    if (data.error) return res.status(502).json({ error: data.error.message || 'AI error' })
+    let text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    if (!text) return res.status(502).json({ error: 'No response from AI' })
+    text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
+    try { res.json(JSON.parse(text)) } catch (_) { res.status(502).json({ error: 'Could not parse AI response. Try again.' }) }
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── LEFTOVER TRACKING ─────────────────────────────────────────────────────────
+app.get('/api/leftovers', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const now = new Date().toISOString()
+    const { data, error } = await auth.client.from('leftover_items').select('*')
+      .eq('family_id', auth.family.id).eq('used_up', false).gt('expires_at', now).order('expires_at', { ascending: true })
+    if (error) throw error
+    res.json({ leftovers: data || [] })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post('/api/leftovers', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const { ingredient_name, quantity_estimate, expires_hours } = req.body
+    if (!ingredient_name) return res.status(400).json({ error: 'ingredient_name required' })
+    const expiresAt = new Date(Date.now() + (expires_hours || 48) * 3600 * 1000).toISOString()
+    const { data, error } = await auth.client.from('leftover_items').insert({
+      family_id: auth.family.id, ingredient_name, quantity_estimate: quantity_estimate || '',
+      expires_at: expiresAt
+    }).select().single()
+    if (error) throw error
+    res.json({ leftover: data })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.patch('/api/leftovers/:id', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const { error } = await auth.client.from('leftover_items').update({ used_up: true }).eq('id', req.params.id).eq('family_id', auth.family.id)
+    if (error) throw error
+    res.json({ success: true })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── MEAL FEEDBACK ─────────────────────────────────────────────────────────────
+app.get('/api/meal-feedback/:mealPlanId', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const { data, error } = await auth.client.from('meal_feedback').select('*')
+      .eq('meal_plan_id', req.params.mealPlanId).eq('family_id', auth.family.id)
+    if (error) throw error
+    res.json({ feedback: data || [] })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post('/api/meal-feedback', async (req, res) => {
+  try {
+    const auth = await getServiceAuth(req)
+    if (auth.error) return res.status(401).json({ error: auth.error })
+    const { meal_plan_id, day_index, meal_type, rating, liked, skip_reason } = req.body
+    if (!meal_plan_id || day_index === undefined || !meal_type) return res.status(400).json({ error: 'meal_plan_id, day_index, meal_type required' })
+    const { data: existing } = await auth.client.from('meal_feedback').select('id')
+      .eq('meal_plan_id', meal_plan_id).eq('day_index', day_index).eq('meal_type', meal_type).eq('family_id', auth.family.id).maybeSingle()
+    let result
+    if (existing) {
+      const { data, error } = await auth.client.from('meal_feedback').update({ rating, liked, skip_reason })
+        .eq('id', existing.id).select().single()
+      if (error) throw error
+      result = data
+    } else {
+      const { data, error } = await auth.client.from('meal_feedback').insert({
+        family_id: auth.family.id, meal_plan_id, day_index, meal_type, rating, liked, skip_reason
+      }).select().single()
+      if (error) throw error
+      result = data
+    }
+    res.json({ feedback: result })
+  } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
 const distPath = path.join(__dirname, '..', 'dist')

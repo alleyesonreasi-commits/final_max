@@ -14,6 +14,8 @@ import ChatPage from './pages/ChatPage'
 import ProfilePage from './pages/ProfilePage'
 import ClinicalInsightsPage from './pages/ClinicalInsightsPage'
 import RecipesPage from './pages/RecipesPage'
+import FoodScannerPage from './pages/FoodScannerPage'
+import PantryScanPage from './pages/PantryScanPage'
 
 function CatchAll() {
   const { user, loading } = useAuth()
@@ -53,6 +55,9 @@ export default function App() {
           <Route path="/health" element={<ProtectedRoute><><ClinicalInsightsPage /><BottomNav /></></ProtectedRoute>} />
 
           <Route path="/recipes" element={<ProtectedRoute><><RecipesPage /><BottomNav /></></ProtectedRoute>} />
+
+          <Route path="/scanner" element={<ProtectedRoute><><FoodScannerPage /><BottomNav /></></ProtectedRoute>} />
+          <Route path="/pantry-scan" element={<ProtectedRoute><><PantryScanPage /><BottomNav /></></ProtectedRoute>} />
 
           <Route path="/" element={<CatchAll />} />
           <Route path="*" element={<CatchAll />} />

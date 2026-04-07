@@ -1,0 +1,58 @@
+-- Health logs table
+CREATE TABLE IF NOT EXISTS health_logs (
+  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  family_id uuid NOT NULL,
+  member_id uuid NOT NULL,
+  log_date date NOT NULL DEFAULT CURRENT_DATE,
+  weight_kg numeric(5,2),
+  blood_sugar numeric(6,2),
+  blood_pressure_systolic integer,
+  blood_pressure_diastolic integer,
+  symptoms text[] DEFAULT '{}',
+  created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_health_logs_family ON health_logs(family_id, log_date DESC);
+
+-- Nutrition logs table
+CREATE TABLE IF NOT EXISTS nutrition_logs (
+  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  family_id uuid NOT NULL,
+  member_id uuid NOT NULL,
+  log_date date NOT NULL DEFAULT CURRENT_DATE,
+  meal_type text DEFAULT 'snack',
+  food_description text NOT NULL,
+  calories integer DEFAULT 0,
+  protein_g numeric(6,2) DEFAULT 0,
+  carbs_g numeric(6,2) DEFAULT 0,
+  fat_g numeric(6,2) DEFAULT 0,
+  source text DEFAULT 'manual',
+  created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_nutrition_logs_family ON nutrition_logs(family_id, log_date DESC);
+
+-- Leftover items table
+CREATE TABLE IF NOT EXISTS leftover_items (
+  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  family_id uuid NOT NULL,
+  ingredient_name text NOT NULL,
+  quantity_estimate text DEFAULT '',
+  logged_at timestamptz DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  used_up boolean DEFAULT false,
+  created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_leftovers_family ON leftover_items(family_id, expires_at);
+
+-- Meal feedback table
+CREATE TABLE IF NOT EXISTS meal_feedback (
+  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  family_id uuid,
+  meal_plan_id uuid,
+  day_index integer,
+  meal_type text,
+  rating integer,
+  liked boolean,
+  skip_reason text,
+  created_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_meal_feedback_plan ON meal_feedback(meal_plan_id);

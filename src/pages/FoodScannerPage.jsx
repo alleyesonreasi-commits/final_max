@@ -1,0 +1,197 @@
+import { useState, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+import { ArrowLeft, Camera, Loader2, Scan } from 'lucide-react'
+
+const glass = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
+const glassDark = 'bg-slate-800/85 backdrop-blur-xl border border-white/10 rounded-[20px]'
+
+const Bg = () => (
+  <div className="fixed inset-0 -z-10 overflow-hidden">
+    <div className="absolute inset-0 bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]"/>
+    <div className="absolute top-[-20%] left-[-10%] w-[600px] h-[600px] rounded-full bg-[#00C58A]/10 blur-3xl"/>
+    <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] rounded-full bg-cyan-400/10 blur-3xl"/>
+  </div>
+)
+
+export default function FoodScannerPage() {
+  const [image, setImage] = useState(null)
+  const [preview, setPreview] = useState(null)
+  const [result, setResult] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [logMsg, setLogMsg] = useState('')
+  const fileRef = useRef()
+  const navigate = useNavigate()
+
+  function handleFile(e) {
+    const file = e.target.files[0]
+    if (!file) return
+    setResult(null); setError(''); setLogMsg('')
+    const reader = new FileReader()
+    reader.onload = ev => {
+      setPreview(ev.target.result)
+      const base64 = ev.target.result.split(',')[1]
+      setImage({ base64, mimeType: file.type })
+    }
+    reader.readAsDataURL(file)
+  }
+
+  async function scan() {
+    if (!image) return
+    setLoading(true); setError('')
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/nutrition/food-scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ imageBase64: image.base64, mimeType: image.mimeType })
+      })
+      if (!res.ok) throw new Error((await res.json()).error || 'Scan failed')
+      setResult(await res.json())
+    } catch (err) { setError(err.message) }
+    setLoading(false)
+  }
+
+  async function logToNutrition(item) {
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) return
+      const { data: family } = await supabase.from('families').select('id').eq('user_id', user.id).single()
+      if (!family) return
+      const { data: members } = await supabase.from('family_members').select('id').eq('family_id', family.id).limit(1)
+      if (!members?.length) return
+      await fetch('/api/nutrition-logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({
+          member_id: members[0].id, meal_type: 'lunch',
+          food_description: `${item.name} (${item.serving})`,
+          calories: item.calories || 0, protein_g: item.protein || 0,
+          carbs_g: item.carbs || 0, fat_g: item.fat || 0
+        })
+      })
+      setLogMsg(`Logged ${item.name}`)
+      setTimeout(() => setLogMsg(''), 2000)
+    } catch (_) {}
+  }
+
+  return (
+    <div className="min-h-screen pb-24"><Bg/>
+      <div className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
+
+        <div className="flex items-center gap-3">
+          <button onClick={() => navigate(-1)}
+            className="w-9 h-9 rounded-2xl bg-white/60 border border-white/50 flex items-center justify-center">
+            <ArrowLeft size={18} className="text-slate-500"/>
+          </button>
+          <div>
+            <h1 className="text-xl font-black text-slate-800">Food Scanner</h1>
+            <p className="text-xs text-slate-400">Photograph your meal — AI estimates nutrition</p>
+          </div>
+        </div>
+
+        <div className={`${glass} p-6 text-center`}>
+          {preview ? (
+            <img src={preview} alt="Food" className="w-full max-h-72 object-cover rounded-2xl mb-4"/>
+          ) : (
+            <div onClick={() => fileRef.current.click()}
+              className="border-2 border-dashed border-slate-200 rounded-2xl py-16 cursor-pointer hover:border-[#00C58A]/40 transition-colors">
+              <Camera size={40} className="mx-auto mb-3 text-slate-300"/>
+              <p className="text-slate-500 text-sm font-medium">Tap to upload or take a photo of your food</p>
+              <p className="text-slate-400 text-xs mt-1">Supports camera capture on mobile</p>
+            </div>
+          )}
+          <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={handleFile} className="hidden"/>
+          <div className="flex gap-3 mt-4">
+            <button onClick={() => fileRef.current.click()}
+              className="flex-1 py-3 rounded-2xl bg-white/60 border border-white/50 text-slate-700 font-bold text-sm flex items-center justify-center gap-2">
+              <Camera size={16}/> {preview ? 'Change Photo' : 'Choose Photo'}
+            </button>
+            {image && (
+              <button onClick={scan} disabled={loading}
+                className="flex-1 py-3 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-60">
+                {loading ? <><Loader2 size={16} className="animate-spin"/> Scanning...</> : <><Scan size={16}/> Scan Food</>}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {error && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-4">
+            <p className="text-red-600 text-sm font-medium">{error}</p>
+          </div>
+        )}
+
+        {logMsg && (
+          <div className="bg-green-50 border border-green-200 rounded-2xl p-3 text-center">
+            <p className="text-green-700 text-sm font-bold">{logMsg}</p>
+          </div>
+        )}
+
+        {result && (
+          <div className={`${glass} p-5`}>
+            <h2 className="font-black text-slate-800 mb-4 flex items-center gap-2">
+              <Scan size={18} className="text-[#00C58A]"/> Scan Results
+            </h2>
+            <div className="space-y-3">
+              {result.items?.map((item, i) => (
+                <div key={i} className="bg-white/50 border border-white/60 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <div>
+                      <p className="font-bold text-slate-800 text-sm">{item.name}</p>
+                      <p className="text-slate-400 text-xs">{item.serving}</p>
+                    </div>
+                    <button onClick={() => logToNutrition(item)}
+                      className="text-[10px] font-bold text-[#00C58A] bg-[#00C58A]/10 px-3 py-1.5 rounded-full border border-[#00C58A]/20">
+                      + Log
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[
+                      ['Calories', item.calories, 'kcal', 'text-amber-600'],
+                      ['Protein', item.protein, 'g', 'text-blue-600'],
+                      ['Carbs', item.carbs, 'g', 'text-green-600'],
+                      ['Fat', item.fat, 'g', 'text-purple-600'],
+                    ].map(([label, val, unit, color]) => (
+                      <div key={label} className="text-center bg-slate-50/80 rounded-xl py-2">
+                        <p className={`text-sm font-black ${color}`}>{val}{unit}</p>
+                        <p className="text-[9px] text-slate-400 font-semibold uppercase">{label}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {result.total && (
+              <div className={`${glassDark} p-4 mt-4`}>
+                <p className="text-[10px] font-black text-[#00C58A] uppercase tracking-wide mb-3">Meal Total</p>
+                <div className="grid grid-cols-4 gap-3">
+                  {[
+                    ['Calories', result.total.calories, 'kcal'],
+                    ['Protein', result.total.protein, 'g'],
+                    ['Carbs', result.total.carbs, 'g'],
+                    ['Fat', result.total.fat, 'g'],
+                  ].map(([label, val, unit]) => (
+                    <div key={label} className="text-center">
+                      <p className="text-white font-black text-lg">{val}</p>
+                      <p className="text-white/40 text-[10px]">{unit} {label.toLowerCase()}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {result.confidence && (
+              <p className="text-[10px] text-slate-400 mt-3 text-center">
+                Confidence: <span className="font-bold capitalize">{result.confidence}</span> — estimates may vary ±15%
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

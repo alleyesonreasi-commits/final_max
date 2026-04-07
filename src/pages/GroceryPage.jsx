@@ -687,9 +687,128 @@ export default function GroceryPage() {
             </div>
           </div>
         </div>
+
+        <div className={`${glass} p-4 flex gap-3`}>
+          <Package size={16} className="text-[#00C58A] mt-0.5 shrink-0"/>
+          <div className="flex-1">
+            <p className="text-xs font-bold text-slate-700 mb-1">Scan Your Pantry</p>
+            <p className="text-xs text-slate-400 mb-2">Photograph your fridge or pantry — AI detects what you already have.</p>
+            <button onClick={() => navigate('/pantry-scan')}
+              className="text-xs font-black text-[#00C58A] hover:underline">Open Pantry Scanner →</button>
+          </div>
+        </div>
+
+        <LeftoverTracker/>
         </>)}
 
       </div>
+    </div>
+  )
+}
+
+function LeftoverTracker() {
+  const [leftovers, setLeftovers] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [form, setForm] = useState({ ingredient_name: '', quantity_estimate: '', expires_hours: '48' })
+  const [showForm, setShowForm] = useState(false)
+
+  async function apiFetch(path, opts = {}) {
+    const { data: { session } } = await supabase.auth.getSession()
+    return fetch(path, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}`, ...(opts.headers || {}) }
+    })
+  }
+
+  async function loadLeftovers() {
+    try {
+      const res = await apiFetch('/api/leftovers')
+      if (res.ok) { const d = await res.json(); setLeftovers(d.leftovers || []) }
+    } catch (_) {}
+    setLoading(false)
+  }
+
+  useEffect(() => { loadLeftovers() }, [])
+
+  async function addLeftover(e) {
+    e.preventDefault()
+    if (!form.ingredient_name) return
+    await apiFetch('/api/leftovers', { method: 'POST', body: JSON.stringify(form) })
+    setForm({ ingredient_name: '', quantity_estimate: '', expires_hours: '48' })
+    setShowForm(false)
+    loadLeftovers()
+  }
+
+  async function markUsed(id) {
+    await apiFetch(`/api/leftovers/${id}`, { method: 'PATCH' })
+    loadLeftovers()
+  }
+
+  function timeLeft(expiresAt) {
+    const hrs = Math.round((new Date(expiresAt) - new Date()) / 3600000)
+    if (hrs < 1) return 'Expiring soon!'
+    if (hrs < 24) return `${hrs}h left`
+    return `${Math.round(hrs / 24)}d left`
+  }
+
+  const glass = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
+
+  return (
+    <div className={`${glass} p-5`}>
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">🥘</span>
+          <span className="font-black text-slate-800 text-sm">Leftover Tracker</span>
+        </div>
+        <button onClick={() => setShowForm(!showForm)}
+          className="text-xs font-bold text-[#00C58A] bg-[#00C58A]/10 px-3 py-1.5 rounded-full border border-[#00C58A]/20">
+          + Add
+        </button>
+      </div>
+
+      {showForm && (
+        <form onSubmit={addLeftover} className="mb-4 space-y-2.5">
+          <input placeholder="Ingredient (e.g. Dal leftover)" value={form.ingredient_name}
+            onChange={e => setForm(f => ({ ...f, ingredient_name: e.target.value }))}
+            className="w-full px-4 py-2.5 rounded-2xl border border-white/50 bg-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"/>
+          <div className="flex gap-2">
+            <input placeholder="Qty (e.g. 2 cups)" value={form.quantity_estimate}
+              onChange={e => setForm(f => ({ ...f, quantity_estimate: e.target.value }))}
+              className="flex-1 px-4 py-2.5 rounded-2xl border border-white/50 bg-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"/>
+            <select value={form.expires_hours} onChange={e => setForm(f => ({ ...f, expires_hours: e.target.value }))}
+              className="px-3 py-2.5 rounded-2xl border border-white/50 bg-white/60 text-sm focus:outline-none">
+              <option value="12">12h</option><option value="24">1 day</option>
+              <option value="48">2 days</option><option value="72">3 days</option>
+            </select>
+          </div>
+          <button type="submit" className="w-full py-2.5 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white font-bold text-sm">
+            Save Leftover
+          </button>
+        </form>
+      )}
+
+      {loading ? (
+        <p className="text-slate-400 text-xs text-center py-4">Loading...</p>
+      ) : leftovers.length === 0 ? (
+        <p className="text-slate-400 text-xs text-center py-4">No leftovers tracked. Add items to reduce food waste!</p>
+      ) : (
+        <div className="space-y-2">
+          {leftovers.map(l => {
+            const hrs = Math.round((new Date(l.expires_at) - new Date()) / 3600000)
+            const urgent = hrs < 12
+            return (
+              <div key={l.id} className={`flex items-center gap-3 px-4 py-3 rounded-2xl border ${urgent ? 'bg-amber-50/70 border-amber-200' : 'bg-white/50 border-white/60'}`}>
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-slate-800 text-sm truncate">{l.ingredient_name}</p>
+                  <p className="text-xs text-slate-400">{l.quantity_estimate} · <span className={urgent ? 'text-amber-600 font-bold' : ''}>{timeLeft(l.expires_at)}</span></p>
+                </div>
+                <button onClick={() => markUsed(l.id)}
+                  className="text-xs font-bold text-slate-400 hover:text-[#00C58A] transition">Used ✓</button>
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
