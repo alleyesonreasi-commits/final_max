@@ -1,0 +1,397 @@
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import {
+  Stethoscope, Shield, AlertTriangle, CheckCircle2,
+  ChevronDown, ChevronUp, Activity, Heart, Pill,
+  Loader2, Clock, Flame, TrendingUp, Zap, Info
+} from 'lucide-react'
+
+const glass    = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
+const glassDark= 'bg-slate-800/85 backdrop-blur-xl border border-white/10 rounded-[20px]'
+
+const Bg = () => (
+  <div className="fixed inset-0 -z-10 overflow-hidden">
+    <div className="absolute inset-0 bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]"/>
+    <div className="absolute top-[-20%] left-[-10%] w-[600px] h-[600px] rounded-full bg-[#00C58A]/10 blur-3xl"/>
+    <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] rounded-full bg-cyan-400/10 blur-3xl"/>
+  </div>
+)
+
+const RISK_COLOR = {
+  high:   { badge: 'bg-red-50 text-red-600 border-red-200',   dot: 'bg-red-500',    label: 'High Risk' },
+  medium: { badge: 'bg-amber-50 text-amber-600 border-amber-200', dot: 'bg-amber-400', label: 'Monitor' },
+  low:    { badge: 'bg-green-50 text-green-600 border-green-200', dot: 'bg-green-500', label: 'OK' },
+}
+
+const BMI_META = {
+  underweight: { color: 'text-blue-500',  bar: 'bg-blue-400',  label: 'Underweight', range: '< 18.5' },
+  normal:      { color: 'text-green-500', bar: 'bg-green-500', label: 'Normal',       range: '18.5–23' },
+  overweight:  { color: 'text-amber-500', bar: 'bg-amber-400', label: 'Overweight',   range: '23–27.5' },
+  obese:       { color: 'text-red-500',   bar: 'bg-red-500',   label: 'Obese',        range: '> 27.5' },
+}
+
+const SLOT_ICON = {
+  breakfast:   '🌅',
+  lunch:       '☀️',
+  dinner:      '🌙',
+  any:         '💊',
+  before_meal: '⏰',
+}
+
+function BMIGauge({ bmi, category }) {
+  if (!bmi) return (
+    <div className="text-xs text-slate-400 italic">Height/weight not recorded</div>
+  )
+  const meta = BMI_META[category] || BMI_META.normal
+  const pct = Math.min(100, Math.max(0, ((bmi - 15) / 20) * 100))
+  return (
+    <div>
+      <div className="flex items-end justify-between mb-1">
+        <span className={`text-2xl font-black ${meta.color}`}>{bmi}</span>
+        <span className="text-xs text-slate-400">kg/m²</span>
+      </div>
+      <div className="h-2 bg-slate-100 rounded-full overflow-hidden mb-1">
+        <div
+          className={`h-full rounded-full transition-all ${meta.bar}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <div className="flex items-center justify-between">
+        <span className={`text-xs font-bold ${meta.color}`}>{meta.label}</span>
+        <span className="text-xs text-slate-400">{meta.range} (Indian)</span>
+      </div>
+      <p className="text-[10px] text-slate-400 mt-0.5">ICMR Asian BMI cut-offs — DGI_2024 Page 63</p>
+    </div>
+  )
+}
+
+function HarmonyRingMini({ score }) {
+  const R    = 40
+  const circ = 2 * Math.PI * R
+  const safe = Math.min(Math.max(score || 0, 0), 100)
+  const fill = (safe / 100) * circ
+  const color = safe >= 80 ? '#00C58A' : safe >= 60 ? '#F59E0B' : '#EF4444'
+  const tier  = safe >= 90 ? 'Excellent' : safe >= 75 ? 'Good' : safe >= 60 ? 'Moderate' : 'Challenging'
+  return (
+    <div className="flex items-center gap-5">
+      <div className="relative w-24 h-24 shrink-0">
+        <svg width="96" height="96" viewBox="0 0 96 96" className="absolute inset-0">
+          <circle cx="48" cy="48" r={R} fill="none" stroke="rgba(255,255,255,0.15)" strokeWidth="8"/>
+          <circle cx="48" cy="48" r={R} fill="none" stroke={color} strokeWidth="8"
+            strokeDasharray={`${fill} ${circ}`} strokeLinecap="round"
+            transform="rotate(-90 48 48)"
+            style={{transition:'stroke-dasharray 1.2s cubic-bezier(0.34,1.56,0.64,1)'}}/>
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="font-black text-2xl leading-none text-white">{safe}</span>
+          <span className="text-[9px] text-white/60 font-semibold">/100</span>
+        </div>
+      </div>
+      <div>
+        <p className="text-white font-black text-lg">{tier}</p>
+        <p className="text-white/60 text-xs mt-0.5">Family Harmony Score</p>
+        <p className="text-white/40 text-[10px] mt-1">Computed by deterministic engine<br/>from resolved constraints</p>
+      </div>
+    </div>
+  )
+}
+
+function MemberCard({ m }) {
+  const [open, setOpen] = useState(false)
+  const hasGaps = m.nutritionalGaps.length > 0
+  const hasMeds = m.medSlots.length > 0
+
+  return (
+    <div className={glass}>
+      <button
+        className="w-full p-5 flex items-center justify-between"
+        onClick={() => setOpen(o => !o)}
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-[#00C58A]/15 flex items-center justify-center">
+            <span className="text-lg">{m.gender === 'female' ? '👩' : m.gender === 'male' ? '👨' : '🧑'}</span>
+          </div>
+          <div className="text-left">
+            <p className="font-black text-slate-800 text-sm">{m.name}</p>
+            <p className="text-xs text-slate-400">{m.age}y · {(m.dietary_type || '').replace(/_/g,' ')}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {hasGaps && (
+            <span className="w-5 h-5 rounded-full bg-amber-100 flex items-center justify-center">
+              <span className="text-[10px] font-black text-amber-600">{m.nutritionalGaps.length}</span>
+            </span>
+          )}
+          {hasMeds && <Pill size={14} className="text-purple-400"/>}
+          {open ? <ChevronUp size={16} className="text-slate-400"/> : <ChevronDown size={16} className="text-slate-400"/>}
+        </div>
+      </button>
+
+      {open && (
+        <div className="px-5 pb-5 space-y-5 border-t border-white/30 pt-4">
+
+          {m.kcal && (
+            <div className="bg-[#00C58A]/10 rounded-2xl p-4">
+              <p className="text-[10px] font-black text-[#00956A] uppercase tracking-wide mb-2">ICMR-NIN Daily Target</p>
+              <div className="flex items-center gap-6">
+                <div className="flex items-center gap-2">
+                  <Flame size={16} className="text-[#00C58A]"/>
+                  <div>
+                    <p className="text-lg font-black text-slate-800">{m.kcal.toLocaleString('en-IN')}</p>
+                    <p className="text-[10px] text-slate-400">kcal / day</p>
+                  </div>
+                </div>
+                {m.proteinG && (
+                  <div className="flex items-center gap-2">
+                    <Activity size={16} className="text-purple-400"/>
+                    <div>
+                      <p className="text-lg font-black text-slate-800">{m.proteinG}g</p>
+                      <p className="text-[10px] text-slate-400">protein / day</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-400 mt-2">Source: ICMR-NIN Table 1.6 DGI_2024 + activity level</p>
+            </div>
+          )}
+
+          <div>
+            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-3">Body Mass Index</p>
+            <BMIGauge bmi={m.bmi} category={m.bmiCategory}/>
+          </div>
+
+          {m.health_conditions.length > 0 && (
+            <div>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-2">Active Conditions</p>
+              <div className="flex flex-wrap gap-2">
+                {m.health_conditions.map(c => (
+                  <span key={c} className="px-3 py-1.5 rounded-full bg-red-50 text-red-600 border border-red-100 text-xs font-bold">
+                    {c.replace(/_/g,' ')}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {m.nutritionalGaps.length > 0 && (
+            <div>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-3">Nutritional Risk Flags</p>
+              <div className="space-y-2.5">
+                {m.nutritionalGaps.map((gap, i) => {
+                  const rc = RISK_COLOR[gap.risk] || RISK_COLOR.medium
+                  return (
+                    <div key={i} className={`border rounded-2xl p-3.5 ${rc.badge}`}>
+                      <div className="flex items-center gap-2 mb-1.5">
+                        <div className={`w-2 h-2 rounded-full shrink-0 ${rc.dot}`}/>
+                        <p className="font-black text-sm">{gap.nutrient}</p>
+                        <span className={`ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full border ${rc.badge}`}>
+                          {rc.label}
+                        </span>
+                      </div>
+                      <p className="text-[11px] opacity-80 leading-relaxed mb-1">{gap.note}</p>
+                      <p className="text-[11px] font-semibold">💡 {gap.action}</p>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {m.medSlots.length > 0 && (
+            <div>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-3">Medication Schedule</p>
+              <div className="space-y-2">
+                {m.medSlots.map((med, i) => (
+                  <div key={i} className="flex items-center gap-3 bg-purple-50/80 border border-purple-100 rounded-2xl px-4 py-3">
+                    <span className="text-lg shrink-0">{SLOT_ICON[med.slot]}</span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-bold text-purple-800 truncate">{med.medication}</p>
+                      <p className="text-[10px] text-purple-500 capitalize">{med.slot.replace(/_/g,' ')} slot</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {m.nutritionalGaps.length === 0 && m.health_conditions.length === 0 && (
+            <div className="flex items-center gap-3 bg-green-50 border border-green-100 rounded-2xl px-4 py-3.5">
+              <Shield size={20} className="text-[#00C58A] shrink-0"/>
+              <div>
+                <p className="text-sm font-black text-green-800">All clear</p>
+                <p className="text-xs text-green-600">No active conditions or nutritional risk flags</p>
+              </div>
+            </div>
+          )}
+
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function ClinicalInsightsPage() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const [data,    setData]    = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error,   setError]   = useState('')
+
+  useEffect(() => { if (user) load() }, [user])
+
+  async function load() {
+    setLoading(true); setError('')
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/health/insights', {
+        headers: { Authorization: `Bearer ${session.access_token}` }
+      })
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      setData(json)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  if (loading) return (
+    <div className="min-h-screen flex items-center justify-center"><Bg/>
+      <div className="flex flex-col items-center gap-3">
+        <Loader2 className="animate-spin text-[#00C58A]" size={32}/>
+        <p className="text-slate-500 text-sm font-medium">Loading clinical data...</p>
+      </div>
+    </div>
+  )
+
+  if (error) return (
+    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
+      <div className={`${glass} p-8 max-w-sm w-full text-center`}>
+        <AlertTriangle className="mx-auto mb-3 text-red-400" size={32}/>
+        <p className="text-slate-700 font-semibold text-sm">{error}</p>
+        <button onClick={load} className="mt-4 text-[#00C58A] font-bold text-sm">Retry</button>
+      </div>
+    </div>
+  )
+
+  const { memberInsights = [], harmonyScore, harmonyBreakdown, hasPlan, weekStart, conflictsResolved = [] } = data || {}
+  const totalGaps  = memberInsights.reduce((s, m) => s + m.nutritionalGaps.length, 0)
+  const highRisk   = memberInsights.reduce((s, m) => s + m.nutritionalGaps.filter(g => g.risk === 'high').length, 0)
+  const withMeds   = memberInsights.filter(m => m.medSlots.length > 0).length
+
+  return (
+    <div className="min-h-screen pb-28"><Bg/>
+      <div className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
+
+        <div className="flex items-center gap-3">
+          <button onClick={() => navigate('/dashboard')}
+            className="w-9 h-9 rounded-2xl bg-white/60 border border-white/50 flex items-center justify-center">
+            <ChevronDown size={18} className="text-slate-500 rotate-90"/>
+          </button>
+          <div>
+            <h1 className="text-xl font-black text-slate-800">Clinical Insights</h1>
+            <p className="text-xs text-slate-400">ICMR-NIN evidence-based analysis{weekStart ? ` · Week of ${weekStart}` : ''}</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            { label: 'Members', value: memberInsights.length, icon: '👨‍👩‍👧', color: 'text-[#00C58A]' },
+            { label: 'Risk Flags', value: totalGaps, icon: '⚠️', color: highRisk > 0 ? 'text-red-500' : 'text-amber-500' },
+            { label: 'On Meds', value: withMeds, icon: '💊', color: 'text-purple-500' },
+          ].map(({ label, value, icon, color }) => (
+            <div key={label} className={`${glass} p-4 text-center`}>
+              <p className="text-2xl mb-1">{icon}</p>
+              <p className={`text-2xl font-black ${color}`}>{value}</p>
+              <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide mt-0.5">{label}</p>
+            </div>
+          ))}
+        </div>
+
+        {hasPlan && harmonyScore !== null ? (
+          <div className={`${glassDark} p-6`}>
+            <HarmonyRingMini score={harmonyScore}/>
+            {harmonyBreakdown?.deductions?.length > 0 && (
+              <div className="mt-4 pt-4 border-t border-white/10 space-y-2">
+                <p className="text-[10px] font-black text-white/40 uppercase tracking-wide">Score Breakdown</p>
+                {harmonyBreakdown.deductions.map((d, i) => (
+                  <div key={i} className="flex items-start gap-2 text-xs text-red-400">
+                    <span className="shrink-0 font-black">−{d.points}</span>
+                    <span className="text-white/50">{d.reason}</span>
+                  </div>
+                ))}
+                {(harmonyBreakdown.additions || []).map((a, i) => (
+                  <div key={i} className="flex items-start gap-2 text-xs text-green-400">
+                    <span className="shrink-0 font-black">+{a.points}</span>
+                    <span className="text-white/50">{a.reason}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className={`${glass} p-6 text-center`}>
+            <Shield size={32} className="text-slate-200 mx-auto mb-3"/>
+            <p className="text-slate-600 font-bold text-sm">No meal plan generated yet</p>
+            <p className="text-slate-400 text-xs mt-1">Generate a plan to unlock Harmony Score analysis</p>
+            <button onClick={() => navigate('/meal-plan')}
+              className="mt-4 text-sm font-black text-[#00C58A] flex items-center gap-1 mx-auto">
+              Generate Plan →
+            </button>
+          </div>
+        )}
+
+        {conflictsResolved.length > 0 && (
+          <div className={glass + ' p-5'}>
+            <p className="text-[10px] font-black text-[#00C58A] uppercase tracking-wide mb-3">
+              ✅ Conflicts Resolved This Week ({conflictsResolved.length})
+            </p>
+            <div className="space-y-1.5">
+              {conflictsResolved.map((c, i) => (
+                <div key={i} className="flex items-start gap-2 text-xs text-slate-600">
+                  <CheckCircle2 size={13} className="text-[#00C58A] mt-0.5 shrink-0"/>
+                  <span>{c}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <p className="text-sm font-black text-slate-700 mb-3 px-1">Member Health Analysis</p>
+          <div className="space-y-3">
+            {memberInsights.map(m => <MemberCard key={m.id} m={m}/>)}
+          </div>
+        </div>
+
+        <div className={`${glass} p-5`}>
+          <div className="flex items-start gap-3">
+            <Info size={16} className="text-[#00C58A] mt-0.5 shrink-0"/>
+            <div>
+              <p className="text-xs font-black text-slate-700 mb-1">ICMR-NIN Compliance Targets</p>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                {[
+                  ['Carbs', '50–55% of energy'],
+                  ['Protein', '10–15% of energy'],
+                  ['Fat', '20–30% of energy'],
+                  ['Fibre', '25g per 1000 kcal'],
+                  ['Sugar', '< 5% of energy'],
+                  ['Millets', '20–30% of cereal'],
+                ].map(([k, v]) => (
+                  <p key={k} className="text-[10px] text-slate-500">
+                    <span className="font-bold text-slate-600">{k}:</span> {v}
+                  </p>
+                ))}
+              </div>
+              <p className="text-[10px] text-slate-400 mt-2">Source: DGI_2024 Pages 7, 11 — ICMR-NIN Dietary Guidelines 2024</p>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  )
+}

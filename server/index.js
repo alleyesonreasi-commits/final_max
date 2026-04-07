@@ -249,6 +249,93 @@ if (process.env.NODE_ENV === 'production') {
   })
 }
 
+// ── CLINICAL INSIGHTS ─────────────────────────────────────────────────────────
+app.get('/api/health/insights', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization
+    if (!authHeader) return res.status(401).json({ error: 'No auth header' })
+    const token = authHeader.replace('Bearer ', '')
+    const { createClient } = require('@supabase/supabase-js')
+    const supabaseUser = createClient(
+      process.env.VITE_SUPABASE_URL,
+      process.env.VITE_SUPABASE_ANON_KEY,
+      { global: { headers: { Authorization: `Bearer ${token}` } } }
+    )
+    const { data: { user } } = await supabaseUser.auth.getUser()
+    if (!user) return res.status(401).json({ error: 'Invalid token' })
+
+    const { data: family } = await supabaseUser
+      .from('families').select('*').eq('user_id', user.id).single()
+    if (!family) return res.status(404).json({ error: 'No family found' })
+
+    const { data: members } = await supabaseUser
+      .from('family_members').select('*').eq('family_id', family.id)
+
+    const { data: plans } = await supabaseUser
+      .from('meal_plans').select('*')
+      .eq('family_id', family.id).eq('generation_status', 'done')
+      .order('created_at', { ascending: false }).limit(1)
+    const plan = plans?.[0] || null
+
+    const BMI_CUTOFFS = { underweight: 18.5, normal_max: 23, overweight_max: 27.5 }
+    const memberInsights = (members || []).map(m => {
+      const bmi = (m.height_cm && m.weight_kg)
+        ? +(m.weight_kg / Math.pow(m.height_cm / 100, 2)).toFixed(1) : null
+      let bmiCategory = null
+      if (bmi) {
+        if (bmi < BMI_CUTOFFS.underweight) bmiCategory = 'underweight'
+        else if (bmi <= BMI_CUTOFFS.normal_max) bmiCategory = 'normal'
+        else if (bmi <= BMI_CUTOFFS.overweight_max) bmiCategory = 'overweight'
+        else bmiCategory = 'obese'
+      }
+      const planTarget = plan?.member_calorie_targets?.[m.name]
+      const kcal = planTarget?.kcal || m.daily_calorie_target || null
+      const proteinG = planTarget?.proteinG || null
+      const medLines = (m.medications || '').split(/[,\n]/).map(s => s.trim()).filter(Boolean)
+      const medSlots = medLines.map(line => {
+        const lower = line.toLowerCase()
+        let slot = 'any'
+        if (lower.includes('breakfast') || lower.includes('morning') || lower.includes('subah')) slot = 'breakfast'
+        else if (lower.includes('lunch') || lower.includes('afternoon')) slot = 'lunch'
+        else if (lower.includes('dinner') || lower.includes('night') || lower.includes('evening')) slot = 'dinner'
+        else if (lower.includes('before meal') || lower.includes('empty stomach')) slot = 'before_meal'
+        return { medication: line, slot }
+      })
+      const conditions = (m.health_conditions || []).filter(c => c && c !== 'none')
+      const gaps = []
+      if (conditions.includes('anaemia')) gaps.push({ nutrient: 'Iron', risk: 'high', note: 'RDA 21mg/day women / 17mg/day men — ICMR NIN_2011', action: 'Include GLVs 8.07mg/100g + pulses 6.25mg/100g + pair with Vitamin C' })
+      if (conditions.includes('diabetes') || conditions.includes('diabetes_type_2')) gaps.push({ nutrient: 'Glycemic Load', risk: 'high', note: 'Rice GI=78 HIGH per ICMR Annexure III', action: 'Prefer moong dal GI=42, whole wheat roti GI=62, avoid plain dosa GI=79' })
+      if (conditions.includes('hypertension')) gaps.push({ nutrient: 'Sodium', risk: 'high', note: 'Max 5g salt/day per ICMR Guideline 11', action: 'Potassium target 3800mg/day: 400g vegetables + 100g fruits' })
+      if (conditions.includes('high_cholesterol')) gaps.push({ nutrient: 'Omega-3 ALA', risk: 'medium', note: 'n-3 PUFA min 0.6-1.2% of energy per ICMR', action: 'Flaxseed 1tsp/day + walnuts weekly' })
+      if (conditions.includes('obesity')) gaps.push({ nutrient: 'Fibre', risk: 'medium', note: 'Target 25g per 1000 kcal per ICMR DGI_2024', action: 'Millets 20-30% of cereal + whole grains + pulses' })
+      if (conditions.includes('pcos')) gaps.push({ nutrient: 'Glycemic Load + Iron', risk: 'high', note: 'PCOS linked to insulin resistance', action: 'Low GI diet + iron-rich foods + anti-inflammatory: turmeric, flaxseed' })
+      if (conditions.includes('hypothyroid')) gaps.push({ nutrient: 'Iodine', risk: 'medium', note: 'Iodized salt essential per ICMR', action: 'Use iodized salt; cook goitrogens (cabbage, cauliflower) — never raw' })
+      if ((m.dietary_type || '').includes('veg') && !m.dietary_type.includes('egg')) gaps.push({ nutrient: 'Vitamin B12', risk: 'medium', note: 'B12 found only in animal foods', action: 'Include dairy + curd daily; consider supplement if strictly vegan' })
+      if (m.age >= 60) gaps.push({ nutrient: 'Calcium', risk: 'medium', note: 'Elderly need ~844mg/day — ICMR Table 16.1', action: '200-400ml milk/curd daily + 30g oilseeds/nuts' })
+      if (m.age >= 13 && m.age < 18) gaps.push({ nutrient: 'Calcium', risk: 'medium', note: 'Adolescents 850-1050mg/day — ICMR DGI_2024 Page 38', action: 'Ragi, sesame, foxtail millet + daily milk/curd' })
+      return {
+        id: m.id, name: m.name, age: m.age, gender: m.gender,
+        height_cm: m.height_cm, weight_kg: m.weight_kg,
+        bmi, bmiCategory, dietary_type: m.dietary_type,
+        health_conditions: conditions, kcal, proteinG,
+        medSlots, nutritionalGaps: gaps, primary_goal: m.primary_goal,
+      }
+    })
+
+    res.json({
+      family, memberInsights,
+      harmonyScore: plan?.harmony_score || null,
+      harmonyBreakdown: plan?.harmony_score_breakdown || null,
+      hasPlan: !!plan,
+      weekStart: plan?.week_start || null,
+      conflictsResolved: plan?.conflicts_resolved || [],
+    })
+  } catch (err) {
+    console.error('[Health Insights]', err.message)
+    res.status(500).json({ error: err.message })
+  }
+})
+
 const prodPort = process.env.NODE_ENV === 'production' ? 5000 : PORT
 app.listen(prodPort, () => {
   console.log(`\n✅ NutriNext API running on port ${prodPort}`)

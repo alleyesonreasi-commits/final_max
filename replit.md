@@ -50,6 +50,7 @@ src/
 │   ├── GroceryPage.jsx           # Grocery lists (perishables/staples/buffer, tick-off, budget tracking)
 │   ├── ChatPage.jsx              # AI Chat (voice overlay, Sarvam STT/TTS, quick chips, chat history)
 │   ├── ProfilePage.jsx           # Editable family profile (household settings, members, account)
+│   ├── ClinicalInsightsPage.jsx  # Clinical insights (BMI, nutritional gaps, medication timeline, harmony score)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
 ├── App.jsx                       # Router + route definitions
 ├── main.jsx                      # React entry point
@@ -76,6 +77,7 @@ supabase/
 - `POST /api/recipe-gen` — Recipe detail (DB-first + Gemini fallback, deterministic warning injection)
 - `POST /api/chat/message` — AI Chat (Gemini with family context, multilingual)
 - `GET /api/chat/ping` — Chat health check
+- `GET /api/health/insights` — Clinical insights (auth required, BMI, nutritional gaps, medication slots)
 
 ## Environment Variables (Replit Secrets)
 - `VITE_SUPABASE_URL` — Supabase project URL
@@ -97,7 +99,8 @@ supabase/
 | `/chat` | Protected | ChatPage |
 | `/grocery` | Protected | GroceryPage |
 | `/profile` | Protected | ProfilePage |
-| `/recipes`, `/health` | Protected | ComingSoon |
+| `/health` | Protected | ClinicalInsightsPage |
+| `/recipes` | Protected | ComingSoon |
 | `/` & `/*` | — | Redirect to login/dashboard |
 
 ## AI Models (permanent — do not change)
