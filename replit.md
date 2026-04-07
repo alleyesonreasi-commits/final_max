@@ -37,6 +37,7 @@ src/
 ├── contexts/AuthContext.jsx      # Auth state management
 ├── components/
 │   ├── AuthLayout.jsx            # Split-screen auth wrapper
+│   ├── BottomNav.jsx             # Fixed bottom navigation (Home, Meals, AI Chat, Grocery, Profile)
 │   ├── FormField.jsx             # Reusable animated input
 │   ├── AIProfileChat.jsx         # Voice + AI chat profile collection
 │   └── ProtectedRoute.jsx        # Route guard

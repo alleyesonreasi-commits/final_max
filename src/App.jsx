@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
+import BottomNav from './components/BottomNav'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
 import Dashboard from './pages/Dashboard'
@@ -28,14 +29,8 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
 
-          <Route
-            path="/dashboard"
-            element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/dashboard" element={<ProtectedRoute><><Dashboard /><BottomNav /></></ProtectedRoute>} />
+
           <Route
             path="/family-setup"
             element={
@@ -45,61 +40,19 @@ export default function App() {
             }
           />
 
-          <Route
-            path="/meal-plan/*"
-            element={
-              <ProtectedRoute>
-                <MealPlanPage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/meal-plan/*" element={<ProtectedRoute><><MealPlanPage /><BottomNav /></></ProtectedRoute>} />
 
-          <Route
-            path="/recipe"
-            element={
-              <ProtectedRoute>
-                <RecipePage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/recipe" element={<ProtectedRoute><><RecipePage /><BottomNav /></></ProtectedRoute>} />
 
-          <Route
-            path="/grocery"
-            element={
-              <ProtectedRoute>
-                <GroceryPage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/grocery" element={<ProtectedRoute><><GroceryPage /><BottomNav /></></ProtectedRoute>} />
 
-          <Route
-            path="/chat"
-            element={
-              <ProtectedRoute>
-                <ChatPage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/chat" element={<ProtectedRoute><><ChatPage /><BottomNav /></></ProtectedRoute>} />
 
-          <Route
-            path="/profile"
-            element={
-              <ProtectedRoute>
-                <ProfilePage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/profile" element={<ProtectedRoute><><ProfilePage /><BottomNav /></></ProtectedRoute>} />
 
-          <Route
-            path="/health"
-            element={
-              <ProtectedRoute>
-                <ClinicalInsightsPage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/health" element={<ProtectedRoute><><ClinicalInsightsPage /><BottomNav /></></ProtectedRoute>} />
 
-          <Route path="/recipes" element={<ProtectedRoute><RecipesPage /></ProtectedRoute>} />
+          <Route path="/recipes" element={<ProtectedRoute><><RecipesPage /><BottomNav /></></ProtectedRoute>} />
 
           <Route path="/" element={<CatchAll />} />
           <Route path="*" element={<CatchAll />} />

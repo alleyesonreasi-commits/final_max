@@ -227,22 +227,30 @@ router.get('/perishables', async (req, res) => {
     const totalCost = geminiResult.totalCost || items.reduce((s, i) => s + (Number(i.estimatedCost)||0), 0);
 
     // ── STEP 6: Save to grocery_lists ────────────────────────────────────────
-    const { data: planRow } = await admin
-      .from('meal_plans')
-      .select('user_id')
-      .eq('id', mealPlanId)
-      .single();
+    try {
+      const { data: planRow } = await admin
+        .from('meal_plans')
+        .select('user_id')
+        .eq('id', mealPlanId)
+        .single();
 
-    const { error: saveErr } = await admin.from('grocery_lists').insert({
-      family_id:    familyId,
-      meal_plan_id: mealPlanId,
-      user_id:      planRow?.user_id || null,
-      list_type:    'perishables',
-      items,
-      total_cost:   totalCost,
-    });
-    if (saveErr) console.warn('[Grocery] Could not cache perishables:', saveErr.message);
-    else console.log('[Grocery] Perishables saved to DB. Items:', items.length);
+      if (planRow?.user_id) {
+        const { error: saveErr } = await admin.from('grocery_lists').insert({
+          family_id:    familyId,
+          meal_plan_id: mealPlanId,
+          user_id:      planRow.user_id,
+          list_type:    'perishables',
+          items,
+          total_cost:   totalCost,
+        });
+        if (saveErr) console.warn('[Grocery] Could not cache perishables:', saveErr.message);
+        else console.log('[Grocery] Perishables saved to DB. Items:', items.length);
+      } else {
+        console.warn('[Grocery] Skipping save — no user_id found for plan:', mealPlanId);
+      }
+    } catch (saveEx) {
+      console.warn('[Grocery] Save exception:', saveEx.message);
+    }
 
     res.json({ items, totalCost, fromCache: false });
 

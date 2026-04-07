@@ -511,7 +511,7 @@ export default function ChatPage() {
         </div>
       </div>
 
-      <div className="sticky bottom-0 bg-white/95 backdrop-blur-md border-t border-slate-100 safe-area-bottom px-4 py-3">
+      <div className="sticky bottom-0 bg-white/95 backdrop-blur-md border-t border-slate-100 safe-area-bottom px-4 py-3 pb-20">
         <div className="max-w-2xl mx-auto flex gap-2 items-end">
 
           <button

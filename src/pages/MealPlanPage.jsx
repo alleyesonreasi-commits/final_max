@@ -78,7 +78,9 @@ export default function MealPlanPage() {
   async function load() {
     setState('loading'); setError(''); setSaveError('')
 
-    if (!user?.user_metadata?.profile_complete) { setState('no_profile'); return }
+    const { data: famCheck } = await supabase
+      .from('families').select('id').eq('user_id', user.id).maybeSingle()
+    if (!famCheck) { setState('no_profile'); return }
 
     const { data: fam, error: famErr } = await supabase
       .from('families').select('*').eq('user_id', user.id).single()
