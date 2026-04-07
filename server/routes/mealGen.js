@@ -20,7 +20,7 @@ const JOB_TTL_MS = 10 * 60 * 1000;
 function scheduleJobCleanup(jobId) {
   setTimeout(() => jobs.delete(jobId), JOB_TTL_MS);
 }
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent';
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
 
 async function callGemini(prompt, apiKey, maxTokens = 8192) {
   const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
@@ -97,64 +97,59 @@ function repairTruncatedJSON(text) {
 }
 
 async function fetchRecipePool(members, weeklyContext) {
-  const SUPA_URL = process.env.VITE_SUPABASE_URL;
-  const SUPA_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  if (!SUPA_URL || !SUPA_KEY) {
-    console.warn('[RecipePool] Supabase env missing — skipping pool fetch');
-    return [];
-  }
-
-  const dietTypes = members.map(m => (m.dietary_type || '').toLowerCase());
-  const hasJain   = dietTypes.some(d => d.includes('jain'));
-  const hasNonVeg = dietTypes.some(d => d.includes('non_veg') || d === 'non_vegetarian');
-
-  const vegTypes = ['vegetarian', 'strictly_vegetarian', 'vegan', 'jain', 'eggetarian'];
-  const isVegDiet = d => vegTypes.some(v => d.includes(v)) || (d.includes('veg') && !d.includes('non_veg'));
-  const isMixed = dietTypes.some(d => d.includes('non_veg') || d === 'non_vegetarian') &&
-                  dietTypes.some(d => isVegDiet(d));
-
-  let dietFilter;
-  if (hasJain && !hasNonVeg) dietFilter = 'Vegetarian';
-  else if (!hasNonVeg)       dietFilter = 'Vegetarian';
-  else                       dietFilter = null;
-
-  const cookTime = weeklyContext.weekday_cooking_time || 'no_limit';
-  const maxMins  = cookTime === 'under_20_mins' ? 20 : cookTime === '20_40_mins' ? 40 : 999;
-
-  let url = `${SUPA_URL}/rest/v1/recipes?select=recipe_name,diet,course,total_time_mins&limit=200&order=recipe_name`;
-  if (dietFilter) url += `&diet=ilike.*${encodeURIComponent(dietFilter)}*`;
-  if (maxMins < 999) url += `&total_time_mins=lte.${maxMins}`;
-
   try {
-    const res = await fetch(url, {
-      headers: {
-        'apikey': SUPA_KEY,
-        'Authorization': `Bearer ${SUPA_KEY}`,
-        'Accept': 'application/json',
-      },
-    });
-    if (!res.ok) {
-      console.warn('[RecipePool] Supabase query failed:', res.status);
+    const dietTypes = members.map(m => (m.dietary_type || '').toLowerCase());
+    const hasJain   = dietTypes.some(d => d.includes('jain'));
+    const hasNonVeg = dietTypes.some(d => d.includes('non_veg') || d === 'non_vegetarian');
+
+    const vegTypes  = ['vegetarian', 'strictly_vegetarian', 'vegan', 'jain', 'eggetarian'];
+    const isVegDiet = d => vegTypes.some(v => d.includes(v)) || (d.includes('veg') && !d.includes('non_veg'));
+    const isMixed   = dietTypes.some(d => !isVegDiet(d) && (d.includes('non_veg') || d === 'non_vegetarian')) &&
+                      dietTypes.some(d => isVegDiet(d));
+
+    let dietFilter = null;
+    if (hasJain && !hasNonVeg) dietFilter = 'Vegetarian';
+    else if (!hasNonVeg)       dietFilter = 'Vegetarian';
+
+    const cookTime = weeklyContext.weekday_cooking_time || 'no_limit';
+    const maxMins  = cookTime === 'under_20_mins' ? 20 : cookTime === '20_40_mins' ? 40 : 9999;
+
+    let query = supabaseAdmin
+      .from('recepies')
+      .select('"RecipeName", "Diet", "Course", "TotalTimeInMins"')
+      .limit(200);
+
+    if (dietFilter) query = query.ilike('"Diet"', `%${dietFilter}%`);
+    if (maxMins < 9999) query = query.lte('"TotalTimeInMins"', maxMins);
+
+    const { data: rows, error } = await query;
+    if (error || !Array.isArray(rows) || rows.length === 0) {
+      console.warn('[RecipePool] Query returned empty or error:', error?.message || 'no rows');
       return [];
     }
-    const rows = await res.json();
-    if (!Array.isArray(rows) || rows.length === 0) return [];
 
     const seen = new Set();
-    const unique = rows.filter(r => {
-      if (!r.recipe_name || seen.has(r.recipe_name)) return false;
-      seen.add(r.recipe_name);
-      return true;
-    });
+    const unique = rows
+      .filter(r => {
+        const name = r.RecipeName || r['RecipeName'];
+        if (!name || seen.has(name)) return false;
+        seen.add(name);
+        return true;
+      })
+      .map(r => ({
+        recipe_name:     r.RecipeName || r['RecipeName'],
+        diet:            r.Diet || r['Diet'] || '',
+        total_time_mins: r.TotalTimeInMins || r['TotalTimeInMins'],
+      }));
 
     const shuffled = unique.sort(() => Math.random() - 0.5);
 
     if (isMixed) {
-      const vegRecipes = shuffled.filter(r => (r.diet || '').toLowerCase().includes('vegetarian'));
+      const vegRecipes   = shuffled.filter(r => (r.diet || '').toLowerCase().includes('vegetarian'));
       const nonVegRecipes = shuffled.filter(r => !(r.diet || '').toLowerCase().includes('vegetarian'));
-      const vegPool = vegRecipes.slice(0, 80).map(r => `[BASE-OK] ${r.recipe_name}`);
-      const nvPool = nonVegRecipes.slice(0, 20).map(r => `[SIDE-ONLY] ${r.recipe_name}`);
-      console.log(`[RecipePool] Mixed family — ${vegPool.length} veg bases, ${nvPool.length} non-veg sides (maxMins: ${maxMins})`);
+      const vegPool  = vegRecipes.slice(0, 80).map(r => `[BASE-OK] ${r.recipe_name}`);
+      const nvPool   = nonVegRecipes.slice(0, 20).map(r => `[SIDE-ONLY] ${r.recipe_name}`);
+      console.log(`[RecipePool] Mixed family — ${vegPool.length} veg bases, ${nvPool.length} non-veg sides`);
       return [...vegPool, ...nvPool];
     }
 
@@ -293,7 +288,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
   // Member summaries — now including ICMR calorie targets
   const memberSummaries = members.map(m => {
     const ctx   = memberContexts.find(c => c.member_id === m.id) || {};
-    const mods  = memberModifiers[m.name] || {};
+    const mods  = memberModifiers[m.id] || {};
     const cals  = memberCalorieTargets[m.name];
     const conditions = (m.health_conditions || []).filter(c => c && c !== 'none');
     const meds = ctx.active_medications || m.medications || 'none';

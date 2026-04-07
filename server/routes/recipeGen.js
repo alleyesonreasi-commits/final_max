@@ -2,8 +2,13 @@
 const express = require('express');
 const router = express.Router();
 const fetch = require('node-fetch');
+const { createClient } = require('@supabase/supabase-js');
+const supabaseAdmin = createClient(
+  process.env.VITE_SUPABASE_URL,
+  process.env.SUPABASE_SERVICE_KEY || process.env.VITE_SUPABASE_ANON_KEY
+);
 
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent';
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
 
 async function callGemini(prompt, apiKey) {
   const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
@@ -156,32 +161,43 @@ function extractSearchTerms(recipeName) {
   return terms;
 }
 
-async function queryRecipeByName(supaUrl, supaKey, searchTerm) {
-  const url = `${supaUrl}/rest/v1/recipes?select=recipe_name,cuisine,course,diet,total_time_mins,servings,ingredients,instructions&recipe_name=ilike.*${encodeURIComponent(searchTerm)}*&limit=1`;
-  const res = await fetch(url, {
-    headers: {
-      'apikey': supaKey,
-      'Authorization': `Bearer ${supaKey}`,
-      'Accept': 'application/json',
-    },
-  });
-  if (!res.ok) return null;
-  const rows = await res.json();
-  return (Array.isArray(rows) && rows.length > 0) ? rows[0] : null;
+async function queryRecipeByName(searchTerm) {
+  try {
+    const terms = extractSearchTerms(searchTerm);
+    for (const term of terms) {
+      const { data, error } = await supabaseAdmin
+        .from('recepies')
+        .select('"RecipeName", "Cuisine", "Course", "Diet", "TotalTimeInMins", "Servings", "Ingredients", "Instructions", "URL"')
+        .ilike('"RecipeName"', `%${term}%`)
+        .limit(1);
+
+      if (!error && data && data.length > 0) {
+        const r = data[0];
+        return {
+          RecipeName:     r.RecipeName    || r['RecipeName'],
+          Cuisine:        r.Cuisine       || r['Cuisine']       || 'Indian',
+          Course:         r.Course        || r['Course']        || '',
+          Diet:           r.Diet          || r['Diet']          || '',
+          TotalTimeInMins: r.TotalTimeInMins || r['TotalTimeInMins'] || 30,
+          Servings:       r.Servings      || r['Servings']      || '4',
+          Ingredients:    r.Ingredients   || r['Ingredients']   || '',
+          Instructions:   r.Instructions  || r['Instructions']  || '',
+          URL:            r.URL           || r['URL']           || '',
+        };
+      }
+    }
+    return null;
+  } catch (err) {
+    console.warn('[RecipeGen] DB query error:', err.message);
+    return null;
+  }
 }
 
 async function fetchFromDB(recipeName) {
-  const SUPA_URL = process.env.VITE_SUPABASE_URL;
-  const SUPA_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  if (!SUPA_URL || !SUPA_KEY) return null;
-
   try {
-    const searchTerms = extractSearchTerms(recipeName);
-    for (const term of searchTerms) {
-      const result = await queryRecipeByName(SUPA_URL, SUPA_KEY, term);
-      if (result && result.ingredients && result.instructions) {
-        return result;
-      }
+    const result = await queryRecipeByName(recipeName);
+    if (result && result.Ingredients && result.Instructions) {
+      return result;
     }
     return null;
   } catch (_) {
@@ -204,13 +220,13 @@ router.post('/', async (req, res) => {
 
     const dbRecipe = await fetchFromDB(recipeName);
 
-    if (dbRecipe && dbRecipe.ingredients && dbRecipe.instructions) {
-      rawIngredients = dbRecipe.ingredients;
-      rawInstructions = dbRecipe.instructions;
-      cuisine = dbRecipe.cuisine || 'Indian';
-      servings = parseInt(dbRecipe.servings) || familySize || 4;
-      prepTimeMin = parseInt(dbRecipe.total_time_mins) || 30;
-      course = dbRecipe.course || '';
+    if (dbRecipe && dbRecipe.Ingredients && dbRecipe.Instructions) {
+      rawIngredients = dbRecipe.Ingredients;
+      rawInstructions = dbRecipe.Instructions;
+      cuisine = dbRecipe.Cuisine || 'Indian';
+      servings = parseInt(dbRecipe.Servings) || familySize || 4;
+      prepTimeMin = parseInt(dbRecipe.TotalTimeInMins) || 30;
+      course = dbRecipe.Course || '';
       dbFound = true;
       console.log(`[RecipeGen] DB hit for "${recipeName}" — ${cuisine}, ${prepTimeMin}min`);
     } else {

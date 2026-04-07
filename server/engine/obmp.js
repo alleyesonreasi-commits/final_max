@@ -76,7 +76,7 @@ function computeMemberModifiers(members) {
       mods.push('Soft texture; avoid very fibrous items; easy to chew; no very hot spice');
     }
 
-    map[member.name] = { modifications: mods, pullBefore, additives, withheld, memberName: member.name };
+    map[member.id] = { modifications: mods, pullBefore, additives, withheld, memberName: member.name, memberId: member.id };
   }
   return map;
 }
