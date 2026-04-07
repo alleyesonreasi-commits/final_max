@@ -30,7 +30,8 @@ server/
 ├── routes/
 │   ├── mealGen.js                # Meal plan generation (3 Gemini calls: staples, meals, buffer)
 │   ├── recipeGen.js              # Recipe detail (DB-first + Gemini fallback, deterministic warning injection)
-│   └── grocery.js                # Grocery list (perishables via Gemini, cached in grocery_lists table)
+│   ├── grocery.js                # Grocery list (perishables via Gemini, cached in grocery_lists table)
+│   └── chat.js                  # AI Chat (Gemini 2.5 Flash, family context injection, multilingual)
 src/
 ├── lib/supabase.js               # Supabase client
 ├── contexts/AuthContext.jsx      # Auth state management
@@ -47,6 +48,7 @@ src/
 │   ├── MealPlanPage.jsx          # Weekly meal plan (context → generate → results)
 │   ├── RecipePage.jsx            # Recipe detail (DB + Gemini, step tracking, clinical warnings)
 │   ├── GroceryPage.jsx           # Grocery lists (perishables/staples/buffer, tick-off, budget tracking)
+│   ├── ChatPage.jsx              # AI Chat (voice overlay, Sarvam STT/TTS, quick chips, chat history)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
 ├── App.jsx                       # Router + route definitions
 ├── main.jsx                      # React entry point
@@ -70,6 +72,8 @@ supabase/
 - `POST /api/meal-gen/generate` — Start async meal plan (returns jobId)
 - `GET /api/meal-gen/status/:jobId` — Poll generation progress
 - `POST /api/recipe-gen` — Recipe detail (DB-first + Gemini fallback, deterministic warning injection)
+- `POST /api/chat/message` — AI Chat (Gemini with family context, multilingual)
+- `GET /api/chat/ping` — Chat health check
 
 ## Environment Variables (Replit Secrets)
 - `VITE_SUPABASE_URL` — Supabase project URL
@@ -88,7 +92,9 @@ supabase/
 | `/family-setup` | Protected | FamilySetup |
 | `/meal-plan` | Protected | MealPlanPage |
 | `/recipe` | Protected | RecipePage |
-| `/chat`, `/profile`, `/grocery`, `/recipes`, `/health` | Protected | ComingSoon |
+| `/chat` | Protected | ChatPage |
+| `/grocery` | Protected | GroceryPage |
+| `/profile`, `/recipes`, `/health` | Protected | ComingSoon |
 | `/` & `/*` | — | Redirect to login/dashboard |
 
 ## AI Models (permanent — do not change)

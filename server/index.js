@@ -231,6 +231,9 @@ Then on the very next line, write the complete JSON object — raw JSON only, NO
 const mealGenRouter = require('./routes/mealGen');
 app.use('/api/meal-gen', mealGenRouter);
 
+const { router: chatRouter } = require('./routes/chat');
+app.use('/api/chat', chatRouter);
+
 const groceryRouter = require('./routes/grocery');
 app.use('/api/grocery', groceryRouter);
 

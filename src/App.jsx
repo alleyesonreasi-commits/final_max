@@ -9,6 +9,7 @@ import MealPlanPage from './pages/MealPlanPage'
 import ComingSoon from './pages/ComingSoon'
 import RecipePage from './pages/RecipePage'
 import GroceryPage from './pages/GroceryPage'
+import ChatPage from './pages/ChatPage'
 
 function CatchAll() {
   const { user, loading } = useAuth()
@@ -68,7 +69,16 @@ export default function App() {
             }
           />
 
-          {['/chat', '/profile', '/recipes', '/health'].map((path) => (
+          <Route
+            path="/chat"
+            element={
+              <ProtectedRoute>
+                <ChatPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {['/profile', '/recipes', '/health'].map((path) => (
             <Route
               key={path}
               path={path}
