@@ -49,6 +49,7 @@ src/
 │   ├── RecipePage.jsx            # Recipe detail (DB + Gemini, step tracking, clinical warnings)
 │   ├── GroceryPage.jsx           # Grocery lists (perishables/staples/buffer, tick-off, budget tracking)
 │   ├── ChatPage.jsx              # AI Chat (voice overlay, Sarvam STT/TTS, quick chips, chat history)
+│   ├── ProfilePage.jsx           # Editable family profile (household settings, members, account)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
 ├── App.jsx                       # Router + route definitions
 ├── main.jsx                      # React entry point
@@ -95,7 +96,8 @@ supabase/
 | `/recipe` | Protected | RecipePage |
 | `/chat` | Protected | ChatPage |
 | `/grocery` | Protected | GroceryPage |
-| `/profile`, `/recipes`, `/health` | Protected | ComingSoon |
+| `/profile` | Protected | ProfilePage |
+| `/recipes`, `/health` | Protected | ComingSoon |
 | `/` & `/*` | — | Redirect to login/dashboard |
 
 ## AI Models (permanent — do not change)
