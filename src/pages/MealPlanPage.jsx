@@ -73,6 +73,7 @@ export default function MealPlanPage() {
   const [expandedMember, setExpandedMember] = useState(null)
   const [activeDay,    setActiveDay]    = useState(0)
   const [feedback,     setFeedback]    = useState({})
+  const [feedbackSaving, setFeedbackSaving] = useState({})
   const pollRef = useRef(null)
   useEffect(() => { if (user) load() }, [user])
 
@@ -726,7 +727,7 @@ export default function MealPlanPage() {
                 harmony.tier==='Good'?'bg-blue-500/20 text-blue-400':'bg-amber-500/20 text-amber-400'
               }`}>{harmony.tier||'N/A'}</span>
             </div>
-            <div className="flex items-center gap-5">
+            <div className="flex items-center gap-5 mb-4">
               <div className="relative w-16 h-16 shrink-0">
                 <svg viewBox="0 0 36 36" className="w-16 h-16 -rotate-90">
                   <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="3"/>
@@ -737,15 +738,35 @@ export default function MealPlanPage() {
                   {harmony.score||80}
                 </span>
               </div>
-              <div className="flex-1 space-y-1.5 max-h-40 overflow-y-auto">
-                {(harmony.deductions||[]).map((d,i)=>(
-                  <p key={`d${i}`} className="text-xs text-red-400">−{d.points} {d.reason}</p>
-                ))}
-                {(harmony.additions||[]).map((a,i)=>(
-                  <p key={`a${i}`} className="text-xs text-green-400">+{a.points} {a.reason}</p>
-                ))}
+              <div className="flex-1">
+                <p className="text-white font-black text-sm mb-1">{harmony.tier || 'Good'}</p>
+                <p className="text-slate-400 text-xs leading-relaxed">
+                  {harmony.summary || `${harmony.score || 80}/100 based on family constraint resolution`}
+                </p>
               </div>
             </div>
+
+            {((harmony.deductions||[]).length > 0 || (harmony.additions||[]).length > 0) && (
+              <div className="space-y-1.5 border-t border-white/10 pt-3">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-2">Score Breakdown</p>
+                {(harmony.deductions||[]).map((d,i)=>(
+                  <div key={`d${i}`} className="flex items-start gap-2">
+                    <span className="text-red-400 font-black text-xs shrink-0 w-8">−{d.points}</span>
+                    <p className="text-xs text-slate-300 leading-snug">{d.reason}</p>
+                  </div>
+                ))}
+                {(harmony.additions||[]).map((a,i)=>(
+                  <div key={`a${i}`} className="flex items-start gap-2">
+                    <span className="text-green-400 font-black text-xs shrink-0 w-8">+{a.points}</span>
+                    <p className="text-xs text-slate-300 leading-snug">{a.reason}</p>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-2 border-t border-white/10 mt-2">
+                  <p className="text-[10px] text-slate-500">Final score</p>
+                  <p className="text-white font-black text-sm">{harmony.score || 80}/100</p>
+                </div>
+              </div>
+            )}
           </div>
 
           {(Array.isArray(conflicts)?conflicts:conflicts.resolved||[]).length > 0 && (
@@ -816,24 +837,40 @@ export default function MealPlanPage() {
                   </p>
                 )}
                 {(() => {
-                  const fbKey = `${activeDay}_${mealType}`
-                  const fb = feedback[fbKey]
+                  const key = `${activeDay}_${mealType}`
+                  const current = feedback[key]
                   return (
-                    <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100"
+                    <div className="flex items-center gap-2 mt-3 pt-3 border-t border-white/40"
                       onClick={e => e.stopPropagation()}>
-                      <span className="text-[10px] text-slate-400 font-bold mr-auto">Rate this meal:</span>
-                      <button onClick={e => { e.preventDefault(); submitFeedback(activeDay, mealType, true) }}
-                        className={`p-2 rounded-xl transition-all ${fb?.liked === true ? 'bg-green-100 text-green-600 scale-110' : 'bg-slate-50 text-slate-400 hover:bg-green-50 hover:text-green-500'}`}>
-                        <ThumbsUp size={14}/>
-                      </button>
-                      <button onClick={e => { e.preventDefault(); submitFeedback(activeDay, mealType, false) }}
-                        className={`p-2 rounded-xl transition-all ${fb?.liked === false && !fb?.skip_reason ? 'bg-red-100 text-red-600 scale-110' : 'bg-slate-50 text-slate-400 hover:bg-red-50 hover:text-red-500'}`}>
-                        <ThumbsDown size={14}/>
-                      </button>
-                      <button onClick={e => { e.preventDefault(); submitFeedback(activeDay, mealType, false, 'skipped') }}
-                        className={`p-2 rounded-xl transition-all ${fb?.skip_reason === 'skipped' ? 'bg-amber-100 text-amber-600 scale-110' : 'bg-slate-50 text-slate-400 hover:bg-amber-50 hover:text-amber-500'}`}>
-                        <SkipForward size={14}/>
-                      </button>
+                      <p className="text-[10px] text-slate-400 font-semibold mr-1">Rate this meal:</p>
+                      {[
+                        { icon: '👍', label: 'Liked', value: true },
+                        { icon: '👎', label: "Didn't like", value: false },
+                        { icon: '⏭️', label: 'Skipped', value: null },
+                      ].map(({ icon, label, value }) => {
+                        const isActive = value === null
+                          ? current?.skip_reason !== undefined && current?.skip_reason !== null
+                          : current?.liked === value
+                        return (
+                          <button
+                            key={label}
+                            disabled={feedbackSaving[key]}
+                            onClick={async (e) => {
+                              e.preventDefault()
+                              setFeedbackSaving(prev => ({ ...prev, [key]: true }))
+                              await submitFeedback(activeDay, mealType, value, value === null ? 'skipped' : undefined)
+                              setFeedbackSaving(prev => ({ ...prev, [key]: false }))
+                            }}
+                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                              isActive
+                                ? 'bg-[#00C58A] text-white border-[#00C58A]'
+                                : 'bg-white/60 text-slate-500 border-white/50 hover:border-[#00C58A]/40'
+                            } disabled:opacity-50`}>
+                            <span>{icon}</span>
+                            <span className="hidden sm:inline">{label}</span>
+                          </button>
+                        )
+                      })}
                     </div>
                   )
                 })()}

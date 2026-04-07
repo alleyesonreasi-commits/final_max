@@ -97,7 +97,7 @@ function injectMemberWarnings(steps, memberPlates) {
       if (plate.pullBefore) {
         const hasPullTrigger = PULL_KEYWORDS.some(kw => lower.includes(kw));
         if (hasPullTrigger) {
-          warnings.push({ member: memberName, type: 'pull', text: plate.pullBefore });
+          warnings.push({ member: memberName, type: 'pullBefore', text: plate.pullBefore });
         }
       }
 
@@ -117,7 +117,7 @@ function injectMemberWarnings(steps, memberPlates) {
           if (isHypertension) warningText = `For ${memberName}: Use no added salt — use lemon/amla for flavour instead`;
           if (isDiabetes) warningText = `For ${memberName}: Skip added sugar/jaggery — use cinnamon or skip sweetener`;
           if (isJain) warningText = `For ${memberName}: Pull portion BEFORE this step — ${withheldItem} not permitted`;
-          warnings.push({ member: memberName, type: 'warning', text: warningText });
+          warnings.push({ member: memberName, type: 'clinicalWarning', text: warningText });
         }
       }
 
@@ -129,14 +129,14 @@ function injectMemberWarnings(steps, memberPlates) {
         const isPortionMod = modLower.includes('portion') && idx === steps.length - 1;
         const isSaltMod = modLower.includes('salt') && lower.includes('salt');
         if (isRiceMod || isOilMod || isSpiceMod || isPortionMod || isSaltMod) {
-          warnings.push({ member: memberName, type: 'modify', text: `For ${memberName}: ${mod}` });
+          warnings.push({ member: memberName, type: 'modification', text: `For ${memberName}: ${mod}` });
         }
       }
 
       if (idx === steps.length - 1 && (plate.additives || []).length > 0) {
         warnings.push({
           member: memberName,
-          type: 'add',
+          type: 'additive',
           text: `For ${memberName}: Add to plate before serving — ${plate.additives.join(' · ')}`,
         });
       }

@@ -16,10 +16,14 @@ const COURSE_EMOJI = {
 }
 
 const WARNING_STYLES = {
-  pull:    { bg: 'bg-amber-50 border-amber-300', icon: <Scissors size={13} className="text-amber-600 shrink-0 mt-0.5"/>, text: 'text-amber-800' },
-  warning: { bg: 'bg-red-50 border-red-300',    icon: <AlertTriangle size={13} className="text-red-600 shrink-0 mt-0.5"/>, text: 'text-red-800' },
-  modify:  { bg: 'bg-blue-50 border-blue-300',   icon: <Star size={13} className="text-blue-600 shrink-0 mt-0.5"/>,          text: 'text-blue-800' },
-  add:     { bg: 'bg-green-50 border-green-300', icon: <PlusCircle size={13} className="text-green-600 shrink-0 mt-0.5"/>,    text: 'text-green-800' },
+  pullBefore:      { bg: 'bg-blue-50 border-blue-100',    icon: '🖐', text: 'text-blue-800' },
+  clinicalWarning: { bg: 'bg-red-50 border-red-100',      icon: '🩺', text: 'text-red-700' },
+  modification:    { bg: 'bg-amber-50 border-amber-100',  icon: '⚠️', text: 'text-amber-800' },
+  additive:        { bg: 'bg-emerald-50 border-emerald-100', icon: '➕', text: 'text-emerald-800' },
+  pull:    { bg: 'bg-blue-50 border-blue-100',    icon: '🖐', text: 'text-blue-800' },
+  warning: { bg: 'bg-red-50 border-red-100',      icon: '🩺', text: 'text-red-700' },
+  modify:  { bg: 'bg-amber-50 border-amber-100',  icon: '⚠️', text: 'text-amber-800' },
+  add:     { bg: 'bg-emerald-50 border-emerald-100', icon: '➕', text: 'text-emerald-800' },
 }
 
 function getMemberInitial(name) {
@@ -248,10 +252,10 @@ export default function RecipePage() {
             </div>
             <div className="mt-3 flex gap-3 flex-wrap">
               {[
-                ['pull','Pull portion before step'],
-                ['warning','Skip/omit ingredient'],
-                ['modify','Quantity change'],
-                ['add','Add to plate'],
+                ['pullBefore','Pull portion before step'],
+                ['clinicalWarning','Skip/omit ingredient'],
+                ['modification','Quantity change'],
+                ['additive','Add to plate'],
               ].map(([type, label]) => {
                 const style = WARNING_STYLES[type]
                 return (
@@ -313,14 +317,20 @@ export default function RecipePage() {
                       done ? 'text-slate-400 line-through' : 'text-slate-700'
                     }`}>{step.text}</p>
                   </div>
-                  {(step.warnings || []).length > 0 && (
+                  {(step.memberWarnings || step.warnings || []).length > 0 && (
                     <div className="ml-10 mt-2 space-y-1.5">
-                      {step.warnings.map((w, wi) => {
-                        const style = WARNING_STYLES[w.type] || WARNING_STYLES.warning
+                      {(step.memberWarnings || step.warnings || []).map((w, wi) => {
+                        const memberName = w.member || ''
+                        const warningText = w.text || (typeof w === 'string' ? w : '')
+                        const type = w.type || 'modification'
+                        const style = WARNING_STYLES[type] || WARNING_STYLES.modification
                         return (
                           <div key={wi} className={`flex items-start gap-2 px-3 py-2 rounded-xl border ${style.bg}`}>
-                            {style.icon}
-                            <p className={`text-xs leading-snug ${style.text}`}>{w.text}</p>
+                            <span className="text-sm shrink-0 mt-0.5">{style.icon}</span>
+                            <p className={`text-xs font-semibold leading-snug ${style.text}`}>
+                              {memberName && <span className="font-black">{memberName}: </span>}
+                              {warningText}
+                            </p>
                           </div>
                         )
                       })}
