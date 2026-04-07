@@ -338,5 +338,4 @@ if (process.env.NODE_ENV === 'production') {
 const prodPort = process.env.NODE_ENV === 'production' ? 5000 : PORT
 app.listen(prodPort, () => {
   console.log(`\n✅ NutriNext API running on port ${prodPort}`)
-  console.log(`   Sarvam: ${SARVAM_KEY ? '✓ key found' : '✗ MISSING — check .env'}\n`)
 })
