@@ -400,27 +400,11 @@ export default function GroceryPage() {
     { id:'buffer',      label:'Dry Fruits & Buffer', count: bufferItems.length },
   ]
 
-  if (loading) return (
+  if (loading && pageMode === 'shopping') return (
     <div className="min-h-screen flex items-center justify-center"><Bg/>
       <div className="flex flex-col items-center gap-3">
         <Loader2 className="animate-spin text-[#00C58A]" size={32}/>
         <p className="text-slate-500 text-sm font-medium">Loading grocery lists...</p>
-      </div>
-    </div>
-  )
-
-  if (!mealPlan) return (
-    <div className="min-h-screen flex items-center justify-center p-6"><Bg/>
-      <div className={`${glass} p-8 max-w-sm w-full text-center`}>
-        <ShoppingCart size={40} className="mx-auto mb-4 text-slate-300" strokeWidth={1.5}/>
-        <h2 className="text-xl font-black text-slate-800 mb-2">No Meal Plan Yet</h2>
-        <p className="text-slate-500 text-sm mb-6 leading-relaxed">
-          Generate your 7-day meal plan first — grocery lists are created automatically alongside it.
-        </p>
-        <button onClick={() => navigate('/meal-plan')}
-          className="w-full py-3 px-5 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white font-black text-sm">
-          Go to Meal Plan
-        </button>
       </div>
     </div>
   )
@@ -545,7 +529,21 @@ export default function GroceryPage() {
         )}
 
         {/* ── Shopping List View (existing content) ─────────────────── */}
-        {pageMode === 'shopping' && (<>
+        {pageMode === 'shopping' && !mealPlan && (
+          <div className={`${glass} p-8 text-center`}>
+            <ShoppingCart size={40} className="mx-auto mb-4 text-slate-300" strokeWidth={1.5}/>
+            <h2 className="text-xl font-black text-slate-800 mb-2">No Meal Plan Yet</h2>
+            <p className="text-slate-500 text-sm mb-6 leading-relaxed">
+              Generate your 7-day meal plan first — grocery lists are created automatically alongside it.
+            </p>
+            <button onClick={() => navigate('/meal-plan')}
+              className="w-full py-3 px-5 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white font-black text-sm">
+              Go to Meal Plan
+            </button>
+          </div>
+        )}
+
+        {pageMode === 'shopping' && mealPlan && (<>
         <div className={`${glass} p-5`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
