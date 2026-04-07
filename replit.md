@@ -56,7 +56,8 @@ src/
 supabase/
 ├── schema.sql                    # Base tables (families, family_members)
 ├── migration_weekly_contexts_budgets.sql  # monthly_budgets + weekly_contexts
-└── migration_meal_plans.sql      # meal_plans + grocery_lists
+├── migration_meal_plans.sql      # meal_plans + grocery_lists
+└── migration_chat_messages.sql   # chat_messages for AI chat history
 ```
 
 ## Architecture
@@ -116,7 +117,7 @@ npm start       # Production server (serves dist/ + API on 5000)
 ```
 
 ## Database
-- SQL migration order: schema.sql → migration_weekly_contexts_budgets.sql → migration_meal_plans.sql
+- SQL migration order: schema.sql → migration_weekly_contexts_budgets.sql → migration_meal_plans.sql → migration_chat_messages.sql
 - RLS enabled: users can only read/write their own data
 - Backend uses `supabaseAdmin` (service role key) for meal plan saves
 
