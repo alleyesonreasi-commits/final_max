@@ -16,7 +16,7 @@ async function callGemini(prompt, apiKey) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.6, maxOutputTokens: 4096 },
+      generationConfig: { temperature: 0.6, maxOutputTokens: 8192 },
     }),
   });
   const data = await res.json();
@@ -30,8 +30,18 @@ async function callGemini(prompt, apiKey) {
   let text = data.candidates[0].content.parts[0].text || '';
   text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try { return JSON.parse(text); } catch (_) {
-    const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+    const lastBrace = text.lastIndexOf('}');
+    const lastBracket = text.lastIndexOf(']');
+    const last = Math.max(lastBrace, lastBracket);
     if (last > 0) { try { return JSON.parse(text.slice(0, last + 1)); } catch (__) {} }
+    let repaired = text;
+    const openBraces = (repaired.match(/\{/g) || []).length;
+    const closeBraces = (repaired.match(/\}/g) || []).length;
+    const openBrackets = (repaired.match(/\[/g) || []).length;
+    const closeBrackets = (repaired.match(/\]/g) || []).length;
+    repaired += ']'.repeat(Math.max(0, openBrackets - closeBrackets));
+    repaired += '}'.repeat(Math.max(0, openBraces - closeBraces));
+    try { return JSON.parse(repaired); } catch (___) {}
     throw new Error('JSON parse failed: ' + text.slice(0, 200));
   }
 }
