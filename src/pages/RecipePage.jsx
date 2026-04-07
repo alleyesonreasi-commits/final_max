@@ -138,7 +138,7 @@ export default function RecipePage() {
         <h2 className="text-lg font-black text-slate-800 mb-2">Could not load recipe</h2>
         <p className="text-slate-500 text-sm mb-6">{error || 'Unknown error'}</p>
         <div className="flex gap-3">
-          <button onClick={() => navigate(-1)}
+          <button onClick={() => navigate(location.state?.backPath || '/meal-plan')}
             className="flex-1 py-3 rounded-2xl bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 transition">
             Go Back
           </button>
@@ -159,7 +159,7 @@ export default function RecipePage() {
   return (
     <div className="min-h-screen pb-24">{bg}
       <div className="sticky top-0 z-20 bg-white/80 backdrop-blur-xl border-b border-white/40 px-4 py-3 flex items-center gap-3">
-        <button onClick={() => navigate(-1)}
+        <button onClick={() => navigate(location.state?.backPath || '/meal-plan')}
           className="w-9 h-9 rounded-xl bg-white/60 border border-white/50 flex items-center justify-center hover:bg-white transition-colors">
           <ArrowLeft size={18} className="text-slate-600"/>
         </button>
