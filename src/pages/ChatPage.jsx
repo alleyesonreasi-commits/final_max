@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import {
-  Mic, MicOff, Send, Volume2, VolumeX, ArrowLeft,
-  Loader2, MessageCircle, Sparkles, X
+  Mic, MicOff, Send, Volume2, ArrowLeft,
+  Loader2, Sparkles, X
 } from 'lucide-react'
 
 const glass     = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'

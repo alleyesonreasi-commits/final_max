@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import {
-  ArrowLeft, Clock, Users, ChefHat, Loader2, AlertTriangle,
+  ArrowLeft, Clock, Users, ChefHat, AlertTriangle,
   CheckCircle2, PlusCircle, Scissors, Star, Utensils
 } from 'lucide-react'
 

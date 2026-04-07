@@ -3,9 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import {
-  Stethoscope, Shield, AlertTriangle, CheckCircle2,
-  ChevronDown, ChevronUp, Activity, Heart, Pill,
-  Loader2, Clock, Flame, TrendingUp, Zap, Info
+  Shield, AlertTriangle, CheckCircle2,
+  ChevronDown, ChevronUp, Activity, Pill,
+  Loader2, Flame, Info
 } from 'lucide-react'
 
 const glass    = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'

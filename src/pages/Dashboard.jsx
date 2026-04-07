@@ -5,9 +5,9 @@ import { useAuth } from '../contexts/AuthContext'
 import {
   Home, UtensilsCrossed, MessageCircle, ShoppingCart, User,
   Sparkles, ChevronRight, TrendingUp, AlertCircle, Leaf,
-  Activity, Heart, Flame, Target, Calendar, Wallet,
+  Activity, Heart, Flame, Target, Calendar,
   Stethoscope, BarChart2, RefreshCw, Baby, GraduationCap,
-  Users, Dumbbell, Shield, Zap, Clock, BookOpen
+  Users, Shield, Zap, Clock, BookOpen
 } from 'lucide-react'
 
 const glass = 'bg-white/60 backdrop-blur-xl border border-white/70'

@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext'
 import {
   User, Save, Plus, Trash2, ChevronDown, ChevronUp,
   Loader2, CheckCircle2, AlertTriangle, ChevronLeft,
-  Settings, Users, Heart, Utensils, Clock, ShoppingCart
+  Settings, Users, Heart, Utensils, ShoppingCart
 } from 'lucide-react'
 
 const glass    = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
