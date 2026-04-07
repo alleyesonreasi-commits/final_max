@@ -121,7 +121,7 @@ export default function RecipesPage() {
 
     try {
       let q = supabase
-        .from('recipes')
+        .from('recepies')
         .select('recipe_name,diet,course,cuisine,total_time_mins', { count: 'exact' })
         .range(newPage * PAGE_SIZE, (newPage + 1) * PAGE_SIZE - 1)
         .order('recipe_name', { ascending: true })

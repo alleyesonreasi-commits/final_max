@@ -5,7 +5,7 @@
 -- IMPORTANT: Run SQL files in this exact order:
 --   1. schema.sql                          (this file — base tables)
 --   2. migration_weekly_contexts_budgets.sql (weekly_contexts + monthly_budgets)
---   3. migration_meal_plans.sql             (meal_plans + grocery_lists + recipes)
+--   3. migration_meal_plans.sql             (meal_plans + grocery_lists + recepies)
 --   4. migration_chat_messages.sql          (chat_messages for AI chat)
 -- ══════════════════════════════════════════════════════════════════════
 

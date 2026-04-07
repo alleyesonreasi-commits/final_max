@@ -127,7 +127,7 @@ npm start       # Production server (serves dist/ + API on 5000)
 - Backend uses `supabaseAdmin` (service role key) for meal plan saves
 
 ## Recipe Database
-- Table: `recipes` (lowercase columns: `recipe_name`, `cuisine`, `course`, `diet`, `total_time_mins`, `servings`, `ingredients`, `instructions`)
+- Table: `recepies` (lowercase columns: `recipe_name`, `cuisine`, `course`, `diet`, `total_time_mins`, `servings`, `ingredients`, `instructions`)
 - DB-first lookup in `recipeGen.js` — Gemini fallback only when DB misses
 - Deterministic `injectMemberWarnings()` for clinical safety (zero AI for warning injection)
 - Conflict levels: L1 allergy → L2 religious → L3 medication → L4 clinical → L5 goals → L6 preferences
