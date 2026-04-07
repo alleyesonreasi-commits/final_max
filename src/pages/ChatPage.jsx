@@ -133,6 +133,11 @@ export default function ChatPage() {
   const [isProcessing, setIsProcessing] = useState(false)
   const [voiceStatus,  setVoiceStatus]  = useState('')
 
+  const [adjustBanner, setAdjustBanner] = useState(null)
+  const [adjusting,    setAdjusting]    = useState(false)
+  const [adjustResult, setAdjustResult] = useState(null)
+  const [planId,       setPlanId]       = useState(null)
+
   const bottomRef        = useRef(null)
   const mediaRecorderRef = useRef(null)
   const chunksRef        = useRef([])
@@ -187,6 +192,20 @@ export default function ChatPage() {
       setDataLoaded(true)
     }
   }
+
+  useEffect(() => {
+    async function loadPlanId() {
+      if (!family?.id) return
+      try {
+        const { data } = await supabase
+          .from('meal_plans').select('id')
+          .eq('family_id', family.id).eq('generation_status', 'done')
+          .order('created_at', { ascending: false }).limit(1)
+        if (data?.[0]) setPlanId(data[0].id)
+      } catch(e) { console.warn('Could not load planId:', e.message) }
+    }
+    loadPlanId()
+  }, [family])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -270,6 +289,11 @@ export default function ChatPage() {
       const data = await res.json()
       if (data.error) throw new Error(data.error)
 
+      if (data.adjustRecommended && data.adjustFood) {
+        setAdjustBanner({ food: data.adjustFood, kcal: data.adjustKcal })
+        setAdjustResult(null)
+      }
+
       const aiMsg = { id: Date.now() + '_a', role: 'assistant', content: data.reply, lang: useLang }
       setMessages(prev => [...prev, aiMsg])
       await saveMessage('assistant', data.reply, useLang)
@@ -277,10 +301,38 @@ export default function ChatPage() {
       if (voiceMode) speakText(data.reply, useLang)
 
     } catch (err) {
+      setAdjustBanner(null)
+      setAdjustResult(null)
       const errMsg = { id: Date.now() + '_e', role: 'assistant', content: 'Something went wrong. Please try again.', lang: useLang }
       setMessages(prev => [...prev, errMsg])
     } finally {
       setSending(false)
+    }
+  }
+
+  async function handleAdjustPlan() {
+    if (!planId || !adjustBanner) return
+    setAdjusting(true)
+    setAdjustResult(null)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/meal-gen/adjust-remaining', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({
+          mealPlanId: planId,
+          loggedMeal: adjustBanner.food,
+          loggedKcal: adjustBanner.kcal,
+        }),
+      })
+      const data = await res.json()
+      if (data.error) throw new Error(data.error)
+      setAdjustResult(data)
+      setAdjustBanner(null)
+    } catch(e) {
+      setAdjustResult({ error: e.message })
+    } finally {
+      setAdjusting(false)
     }
   }
 
@@ -510,6 +562,58 @@ export default function ChatPage() {
           <div ref={bottomRef}/>
         </div>
       </div>
+
+      {adjustBanner && !adjustResult && (
+        <div className="px-4 pb-2">
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3">
+            <span className="text-xl shrink-0">🍽️</span>
+            <div className="flex-1">
+              <p className="text-sm font-black text-amber-800">Off-plan meal detected</p>
+              <p className="text-xs text-amber-600 mt-0.5">
+                You had <strong>{adjustBanner.food}</strong>
+                {adjustBanner.kcal > 0 ? ` (~${adjustBanner.kcal} kcal)` : ''}.
+                Adjust your remaining meals this week to compensate?
+              </p>
+              <div className="flex gap-2 mt-3">
+                <button
+                  onClick={handleAdjustPlan}
+                  disabled={adjusting || !planId}
+                  className="flex-1 py-2 rounded-xl bg-amber-500 text-white text-xs font-black disabled:opacity-50 flex items-center justify-center gap-1.5"
+                >
+                  {adjusting ? (
+                    <><div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"/>Adjusting...</>
+                  ) : '✓ Yes, lighten remaining meals'}
+                </button>
+                <button onClick={() => setAdjustBanner(null)}
+                  className="px-4 py-2 rounded-xl bg-white border border-amber-200 text-amber-600 text-xs font-bold">
+                  No thanks
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {adjustResult && (
+        <div className="px-4 pb-2">
+          {adjustResult.error ? (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-xs text-red-700 font-semibold">
+              ⚠️ Adjustment failed: {adjustResult.error}
+            </div>
+          ) : (
+            <div className="bg-green-50 border border-green-200 rounded-2xl p-4 flex items-start gap-3">
+              <span className="text-xl shrink-0">✅</span>
+              <div>
+                <p className="text-sm font-black text-green-800">Plan adjusted!</p>
+                <p className="text-xs text-green-600 mt-0.5">{adjustResult.reason}</p>
+                <p className="text-[10px] text-green-500 mt-1">{adjustResult.daysAdjusted} day(s) updated in your meal plan.</p>
+                <button onClick={() => setAdjustResult(null)}
+                  className="mt-2 text-[10px] text-green-600 underline">Dismiss</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="sticky bottom-0 bg-white/95 backdrop-blur-md border-t border-slate-100 safe-area-bottom px-4 py-3 pb-20">
         <div className="max-w-2xl mx-auto flex gap-2 items-end">

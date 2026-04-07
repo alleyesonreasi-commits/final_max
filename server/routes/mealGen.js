@@ -245,6 +245,22 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
   update(37, 'Fetching recipe pool from database...');
   const recipePool = await fetchRecipePool(members, weeklyContext);
 
+  update(37, 'Loading pantry inventory...');
+  let pantryItems = [];
+  try {
+    const { data: pData } = await supabaseAdmin
+      .from('pantry_items').select('item_name, quantity, category')
+      .eq('family_id', familyId || family?.id).eq('is_available', true);
+    if (pData) pantryItems = pData;
+    console.log(`[Pantry] Loaded ${pantryItems.length} available pantry items`);
+  } catch(pe) { console.warn('[Pantry] Could not load pantry:', pe.message); }
+
+  const pantryBlock = pantryItems.length > 0
+    ? `===PANTRY ITEMS — ZERO-WASTE PRIORITY===\n` +
+      `The family already has these at home. PREFER recipes using these ingredients to avoid waste:\n` +
+      pantryItems.map(p => `• ${p.item_name}${p.quantity ? ' (' + p.quantity + ')' : ''}`).join('\n') + '\n'
+    : '';
+
   update(38, 'Calculating Harmony Score...');
   const harmonyScore = calculateHarmonyScore(members, conflicts, medicationDirectives, memberModifiers);
 
@@ -449,7 +465,7 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     `For each meal: generate ONE base dish for the whole family. ` +
     `Then specify per-member modifications in memberPlates using the pre-computed plate modifiers above ` +
     `(pull-before, additives, withheld). You only choose the recipe — clinical logic is pre-computed.\n\n` +
-    `${recipePoolBlock}\n\n` +
+    `${pantryBlock}${recipePoolBlock}\n\n` +
     `===ICMR GI GUIDANCE===\n` +
     `Actual measured GI values (ICMR Annexure III DGI_2024): Rice=78 (HIGH), Plain dosa=79 (HIGH), ` +
     `Wheat chapati=62 (MEDIUM), Idli+sambar=69 (MEDIUM), Toor dal=43 (LOW), Moong dal=42 (LOW), ` +
@@ -681,5 +697,97 @@ function getNextMonday() {
 }
 
 logICMRFileStatus();
+
+// POST /api/meal-gen/adjust-remaining
+router.post('/adjust-remaining', async (req, res) => {
+  const { mealPlanId, loggedMeal, loggedKcal } = req.body
+  if (!mealPlanId || !loggedMeal) {
+    return res.status(400).json({ error: 'mealPlanId and loggedMeal are required' })
+  }
+
+  const token = (req.headers.authorization || '').replace('Bearer ', '')
+  if (!token) return res.status(401).json({ error: 'No auth token' })
+
+  const { createClient: createSB } = require('@supabase/supabase-js')
+  const userClient = createSB(
+    process.env.VITE_SUPABASE_URL,
+    process.env.VITE_SUPABASE_ANON_KEY,
+    { global: { headers: { Authorization: `Bearer ${token}` } } }
+  )
+  const { data: { user } } = await userClient.auth.getUser()
+  if (!user) return res.status(401).json({ error: 'Invalid token' })
+
+  const { data: familyRow } = await userClient.from('families').select('id').eq('user_id', user.id).single()
+  if (!familyRow) return res.status(403).json({ error: 'No family found' })
+
+  const apiKey = process.env.GEMINI_API_KEY
+  if (!apiKey) return res.status(500).json({ error: 'GEMINI_API_KEY not set' })
+
+  try {
+    const { data: plan, error: planErr } = await supabaseAdmin
+      .from('meal_plans').select('days').eq('id', mealPlanId).eq('family_id', familyRow.id).single()
+    if (planErr || !plan) throw new Error('Plan not found or access denied')
+
+    const days = plan.days || []
+    if (days.length === 0) return res.json({ adjusted: false, message: 'No days in plan' })
+
+    const todayName = new Date().toLocaleDateString('en-US', { weekday: 'long' })
+    const WEEK_DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
+    let todayIdx = WEEK_DAYS.indexOf(todayName)
+    if (todayIdx < 0) todayIdx = 0
+
+    const remainingCount = Math.min(2, days.length - todayIdx - 1)
+    if (remainingCount <= 0) return res.json({ adjusted: false, message: 'No remaining days this week' })
+
+    const remainingDays = days.slice(todayIdx + 1, todayIdx + 1 + remainingCount)
+
+    const prompt =
+      `You are an Indian family nutrition assistant adjusting a meal plan.\n\n` +
+      `The user ate off-plan today: "${loggedMeal}"${loggedKcal ? ` (~${loggedKcal} kcal)` : ''}.\n\n` +
+      `Here are the next ${remainingCount} days of their plan:\n` +
+      `${JSON.stringify(remainingDays, null, 2)}\n\n` +
+      `TASK: Modify these ${remainingCount} days to be slightly lighter to compensate.\n` +
+      `Rules:\n` +
+      `1. Keep the SAME structure: dayName, date, meals (breakfast/lunch/dinner), fastingMembers, fastingMealSuggestion\n` +
+      `2. Keep the SAME memberPlates structure with all per-member modifications\n` +
+      `3. Swap heavy recipes for lighter alternatives (prefer khichdi, dal soup, sabzi+roti over biryani/paratha)\n` +
+      `4. Reduce estimatedCost proportionally if portions reduced\n` +
+      `5. Do NOT remove any meals — all slots must remain\n\n` +
+      `Return ONLY valid JSON:\n` +
+      `{"adjustedDays":[/* same structure */],"reason":"one sentence explanation"}`
+
+    let adjustResult
+    try {
+      adjustResult = await callGemini(prompt, apiKey, 4096)
+    } catch(e) {
+      throw new Error('Gemini adjustment failed: ' + e.message)
+    }
+
+    if (!adjustResult?.adjustedDays?.length) {
+      throw new Error('Gemini returned no adjustedDays')
+    }
+
+    const updatedDays = [...days]
+    adjustResult.adjustedDays.forEach((adj, i) => {
+      const targetIdx = todayIdx + 1 + i
+      if (targetIdx < updatedDays.length) updatedDays[targetIdx] = adj
+    })
+
+    const { error: updateErr } = await supabaseAdmin
+      .from('meal_plans').update({ days: updatedDays }).eq('id', mealPlanId)
+    if (updateErr) throw new Error('Supabase update failed: ' + updateErr.message)
+
+    console.log(`[AdjustRemaining] Adjusted ${adjustResult.adjustedDays.length} day(s) for plan ${mealPlanId}`)
+
+    res.json({
+      adjusted:     true,
+      daysAdjusted: adjustResult.adjustedDays.length,
+      reason:       adjustResult.reason || 'Meals lightened to compensate for off-plan eating.',
+    })
+  } catch(e) {
+    console.error('[AdjustRemaining]', e.message)
+    res.status(500).json({ error: e.message })
+  }
+})
 
 module.exports = router;

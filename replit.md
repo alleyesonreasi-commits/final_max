@@ -32,7 +32,7 @@ server/
 │   ├── mealGen.js                # Meal plan generation (3 Gemini calls: staples, meals, buffer)
 │   ├── recipeGen.js              # Recipe detail (DB-first from `recepies` table + Gemini fallback)
 │   ├── grocery.js                # Grocery list (perishables via Gemini, null-safe user_id guard)
-│   └── chat.js                   # AI Chat (Gemini 2.5 Flash, family context injection, multilingual)
+│   └── chat.js                   # AI Chat (Gemini 2.5 Flash, family context, off-plan meal detection)
 src/
 ├── lib/supabase.js               # Supabase client
 ├── contexts/AuthContext.jsx      # Auth state management
@@ -50,10 +50,10 @@ src/
 │   ├── MealPlanPage.jsx          # Weekly meal plan (context → generate → results, DB-based profile check)
 │   ├── RecipePage.jsx            # Recipe detail (DB + Gemini, step tracking, clinical warnings)
 │   ├── RecipesPage.jsx           # Recipe database browser (12,771 Indian recipes, search + filter)
-│   ├── GroceryPage.jsx           # Grocery lists (perishables/staples/buffer, tick-off, budget tracking)
+│   ├── GroceryPage.jsx           # Grocery + Pantry (shopping list ↔ pantry toggle, CRUD, budget tracking)
 │   ├── ChatPage.jsx              # AI Chat (voice overlay, Sarvam STT/TTS, quick chips, chat history)
 │   ├── ProfilePage.jsx           # Editable family profile (household settings, members, account)
-│   ├── ClinicalInsightsPage.jsx  # Clinical insights (BMI, nutritional gaps, medication timeline, harmony score)
+│   ├── ClinicalInsightsPage.jsx  # Clinical insights (BMI, nutritional gaps, medication timeline, harmony score, weekly trends)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
 ├── App.jsx                       # Router + route definitions + BottomNav wiring
 ├── main.jsx                      # React entry point
@@ -82,6 +82,11 @@ supabase/
 - `GET /api/chat/ping` — Chat health check
 - `GET /api/health/insights` — Clinical insights (auth required, BMI, nutritional gaps, medication slots)
 - `GET /api/grocery/perishables` — Gemini-generated perishable grocery list
+- `GET /api/pantry` — List pantry items (auth required)
+- `POST /api/pantry` — Add pantry item (auth required)
+- `PATCH /api/pantry/:id` — Update pantry item (auth required)
+- `DELETE /api/pantry/:id` — Delete pantry item (auth required)
+- `POST /api/meal-gen/adjust-remaining` — Adjust remaining days after off-plan meal (Gemini)
 
 ## Environment Variables (Replit Secrets)
 - `VITE_SUPABASE_URL` — Supabase project URL
@@ -152,12 +157,18 @@ npm start       # Production server (serves dist/ + API on 5000)
 | `weekly_contexts` | Weekly cooking preferences (eating out, cooking time, special requests) |
 | `member_weekly_contexts` | Per-member weekly context (goals, weight, medications, fasting, tiffin) |
 | `chat_messages` | AI chat history (per-user, per-session) |
+| `pantry_items` | Family pantry inventory (item, quantity, category, availability) |
 
 ## Bug Fixes Applied
 1. **Grocery perishables user_id null crash** — Added null-safe guard in `grocery.js` STEP 6; skips DB save if no user_id found instead of crashing with NOT NULL violation
 2. **MealPlanPage profile_complete false lockout** — Replaced unreliable `user_metadata.profile_complete` check with direct `families` table lookup via `maybeSingle()`
 3. **Recipe table name mismatch** — Standardized on `recepies` (with 'e') across all files: `mealGen.js`, `recipeGen.js`, `RecipesPage.jsx`
 4. **Bottom navigation missing** — Created `BottomNav.jsx` and wired to all protected routes except `/family-setup`
+
+## Features Added (April 2026)
+1. **Pantry Scan (Feature A)** — GroceryPage has Shopping List ↔ My Pantry toggle. Pantry CRUD with categories. Available pantry items auto-injected into meal generation prompt for zero-waste priority.
+2. **Nutritional Debt Tracking (Feature B)** — ClinicalInsightsPage shows Weekly Wellness Trends: bar chart of harmony scores across last 8 plans, trend indicator (↑↓ vs previous week), conflicts resolved per week.
+3. **Off-plan Meal Logging (Feature C)** — Chat AI detects off-plan meals (e.g., "I had biryani at a wedding"), shows amber banner offering to adjust remaining meals. Calls Gemini to lighten next 1-2 days in Supabase meal plan.
 
 ## DO NOT MODIFY
 - AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, ProtectedRoute.jsx

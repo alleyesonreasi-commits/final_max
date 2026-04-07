@@ -219,6 +219,14 @@ export default function GroceryPage() {
 
   const [checked, setChecked] = useState({})
 
+  const [pageMode,     setPageMode]     = useState('shopping')
+  const [pantryItems,  setPantryItems]  = useState([])
+  const [pantryLoad,   setPantryLoad]   = useState(false)
+  const [newItem,      setNewItem]      = useState('')
+  const [newQty,       setNewQty]       = useState('')
+  const [newCat,       setNewCat]       = useState('vegetables')
+  const [pantryError,  setPantryError]  = useState('')
+
   useEffect(() => {
     if (!mealPlan?.id) return
     const key = `nutrinext_grocery_${mealPlan.id}`
@@ -244,6 +252,63 @@ export default function GroceryPage() {
 
   function checkedSet(items) {
     return new Set(items.filter(i => checked[i.name]).map(i => i.name))
+  }
+
+  useEffect(() => {
+    if (pageMode === 'pantry' && user) loadPantry()
+  }, [pageMode, user])
+
+  async function loadPantry() {
+    setPantryLoad(true)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/pantry', {
+        headers: { Authorization: `Bearer ${session.access_token}` }
+      })
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      setPantryItems(json)
+    } catch(e) { setPantryError(e.message) }
+    finally { setPantryLoad(false) }
+  }
+
+  async function addPantryItem() {
+    if (!newItem.trim()) return
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/pantry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ item_name: newItem.trim(), quantity: newQty.trim(), category: newCat })
+      })
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      setPantryItems(prev => [...prev, json])
+      setNewItem(''); setNewQty('')
+    } catch(e) { setPantryError(e.message) }
+  }
+
+  async function togglePantryItem(id, currentVal) {
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      await fetch(`/api/pantry/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ is_available: !currentVal })
+      })
+      setPantryItems(prev => prev.map(p => p.id === id ? { ...p, is_available: !currentVal } : p))
+    } catch(e) { console.warn('Toggle pantry error:', e.message) }
+  }
+
+  async function deletePantryItem(id) {
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      await fetch(`/api/pantry/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session.access_token}` }
+      })
+      setPantryItems(prev => prev.filter(p => p.id !== id))
+    } catch(e) { console.warn('Delete pantry error:', e.message) }
   }
 
   useEffect(() => { if (user) loadData() }, [user])
@@ -364,6 +429,123 @@ export default function GroceryPage() {
     <div className="min-h-screen pb-24"><Bg/>
       <div className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
 
+        {/* ── Mode Toggle ──────────────────────────────────────────── */}
+        <div className={`${glass} p-1.5 flex gap-1.5`}>
+          {[
+            { mode: 'shopping', icon: '🛒', label: 'Shopping List' },
+            { mode: 'pantry',   icon: '🏠', label: 'My Pantry'     },
+          ].map(({ mode, icon, label }) => (
+            <button key={mode} onClick={() => setPageMode(mode)}
+              className={`flex-1 py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+                pageMode === mode
+                  ? 'bg-[#00C58A] text-white shadow-sm'
+                  : 'text-slate-500 hover:bg-white/60'
+              }`}>
+              <span>{icon}</span>{label}
+            </button>
+          ))}
+        </div>
+
+        {/* ── Pantry View ─────────────────────────────────────────── */}
+        {pageMode === 'pantry' && (
+          <div className="space-y-4">
+            <div className={`${glass} p-5`}>
+              <p className="text-xs font-black text-slate-400 uppercase tracking-wide mb-4">Add to Pantry</p>
+              <div className="space-y-3">
+                <input
+                  type="text" value={newItem} placeholder="Item name (e.g. Spinach, Paneer)"
+                  onChange={e => setNewItem(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addPantryItem() }}}
+                  className="w-full px-4 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="text" value={newQty} placeholder="Qty (e.g. 500g, 1 bunch)"
+                    onChange={e => setNewQty(e.target.value)}
+                    className="flex-1 px-4 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"
+                  />
+                  <select value={newCat} onChange={e => setNewCat(e.target.value)}
+                    className="px-3 py-3 rounded-2xl border border-white/50 bg-white/60 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40">
+                    {['vegetables','fruits','dairy','grains','pulses','spices','other'].map(c => (
+                      <option key={c} value={c}>{c.charAt(0).toUpperCase()+c.slice(1)}</option>
+                    ))}
+                  </select>
+                </div>
+                <button onClick={addPantryItem}
+                  className="w-full py-3 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white font-bold text-sm flex items-center justify-center gap-2">
+                  + Add to Pantry
+                </button>
+              </div>
+              {pantryError && <p className="text-red-500 text-xs mt-2">{pantryError}</p>}
+            </div>
+
+            {pantryLoad ? (
+              <div className={`${glass} p-8 text-center`}>
+                <div className="w-6 h-6 border-2 border-[#00C58A] border-t-transparent rounded-full animate-spin mx-auto mb-2"/>
+                <p className="text-slate-400 text-sm">Loading pantry...</p>
+              </div>
+            ) : pantryItems.length === 0 ? (
+              <div className={`${glass} p-8 text-center`}>
+                <p className="text-4xl mb-3">🏠</p>
+                <p className="text-slate-600 font-bold text-sm">Pantry is empty</p>
+                <p className="text-slate-400 text-xs mt-1">Add items you have at home. We'll prioritize using them in your next meal plan.</p>
+              </div>
+            ) : (
+              <div className={`${glass} p-5`}>
+                <div className="flex items-center justify-between mb-4">
+                  <p className="text-xs font-black text-slate-400 uppercase tracking-wide">
+                    {pantryItems.filter(p => p.is_available).length} available · {pantryItems.filter(p => !p.is_available).length} used
+                  </p>
+                  <p className="text-[10px] text-[#00C58A] font-bold">✓ Will be used in next meal plan</p>
+                </div>
+                <div className="space-y-2">
+                  {['vegetables','fruits','dairy','grains','pulses','spices','other'].map(cat => {
+                    const catItems = pantryItems.filter(p => p.category === cat)
+                    if (!catItems.length) return null
+                    return (
+                      <div key={cat}>
+                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-1.5 mt-3">{cat}</p>
+                        {catItems.map(item => (
+                          <div key={item.id} className={`flex items-center gap-3 px-4 py-3 rounded-2xl mb-1.5 border transition-all ${
+                            item.is_available ? 'bg-white/60 border-white/50' : 'bg-slate-50/60 border-slate-100 opacity-50'
+                          }`}>
+                            <button onClick={() => togglePantryItem(item.id, item.is_available)}
+                              className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all shrink-0 ${
+                                item.is_available ? 'border-[#00C58A] bg-[#00C58A]' : 'border-slate-300 bg-white'
+                              }`}>
+                              {item.is_available && <span className="text-white text-[10px] font-black">✓</span>}
+                            </button>
+                            <div className="flex-1 min-w-0">
+                              <p className={`text-sm font-bold ${item.is_available ? 'text-slate-800' : 'text-slate-400 line-through'}`}>
+                                {item.item_name}
+                              </p>
+                              {item.quantity && <p className="text-[10px] text-slate-400">{item.quantity}</p>}
+                            </div>
+                            <button onClick={() => deletePantryItem(item.id)}
+                              className="w-7 h-7 rounded-xl bg-red-50 flex items-center justify-center text-red-400 hover:bg-red-100 transition shrink-0">
+                              <span className="text-sm font-black">×</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className={`${glass} p-4`}>
+              <p className="text-xs font-bold text-[#00C58A] mb-1">💡 How Pantry Works</p>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Items marked ✓ available will be injected as priority ingredients into your next meal generation. 
+                Mark items as used (uncheck) once consumed. Delete items you no longer have.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* ── Shopping List View (existing content) ─────────────────── */}
+        {pageMode === 'shopping' && (<>
         <div className={`${glass} p-5`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -507,6 +689,7 @@ export default function GroceryPage() {
             </div>
           </div>
         </div>
+        </>)}
 
       </div>
     </div>

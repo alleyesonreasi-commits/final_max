@@ -32,6 +32,113 @@ const BMI_META = {
   obese:       { color: 'text-red-500',   bar: 'bg-red-500',   label: 'Obese',        range: '> 27.5' },
 }
 
+function TrendsSection({ weeklyTrends }) {
+  if (!weeklyTrends || weeklyTrends.length === 0) return null
+
+  const insufficient = weeklyTrends.length < 2
+  const maxScore = 100
+  const barHeight = 64
+
+  const scoreColor = s => s >= 80 ? '#00C58A' : s >= 60 ? '#F59E0B' : '#EF4444'
+  const scoreLabel = s => s >= 80 ? 'Excellent' : s >= 60 ? 'Good' : s >= 40 ? 'Moderate' : 'Challenging'
+
+  const formatWeek = dateStr => {
+    if (!dateStr) return '?'
+    const d = new Date(dateStr)
+    return d.toLocaleDateString('en-IN', { day:'numeric', month:'short' })
+  }
+
+  const latestScore  = weeklyTrends[weeklyTrends.length - 1]?.harmonyScore || 0
+  const previousScore = weeklyTrends.length >= 2 ? weeklyTrends[weeklyTrends.length - 2]?.harmonyScore || 0 : null
+  const trend = previousScore !== null ? latestScore - previousScore : 0
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm font-black text-slate-700 px-1">Weekly Wellness Trends</p>
+
+      {insufficient ? (
+        <div className={glass + ' p-6 text-center'}>
+          <p className="text-3xl mb-3">📈</p>
+          <p className="text-slate-700 font-bold text-sm">Not enough data yet</p>
+          <p className="text-slate-400 text-xs mt-1 leading-relaxed max-w-xs mx-auto">
+            Generate meal plans for at least 2 weeks to see harmony score trends and nutritional debt tracking.
+          </p>
+          <div className="mt-4 flex items-center justify-center gap-2">
+            <div className="h-1.5 w-8 rounded-full bg-slate-200"/>
+            <div className="h-1.5 w-8 rounded-full bg-slate-100"/>
+            <div className="h-1.5 w-8 rounded-full bg-slate-100"/>
+          </div>
+          <p className="text-[10px] text-slate-300 mt-2">{weeklyTrends.length}/2 weeks needed</p>
+        </div>
+      ) : (
+        <>
+          <div className={glass + ' p-5'}>
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide">Latest Score</p>
+                <p className="text-3xl font-black" style={{ color: scoreColor(latestScore) }}>{latestScore}</p>
+                <p className="text-xs font-semibold" style={{ color: scoreColor(latestScore) }}>{scoreLabel(latestScore)}</p>
+              </div>
+              {trend !== 0 && (
+                <div className={`px-4 py-3 rounded-2xl text-center ${trend > 0 ? 'bg-green-50 border border-green-100' : 'bg-red-50 border border-red-100'}`}>
+                  <p className={`text-2xl font-black ${trend > 0 ? 'text-green-600' : 'text-red-500'}`}>
+                    {trend > 0 ? '↑' : '↓'} {Math.abs(trend)}
+                  </p>
+                  <p className={`text-[10px] font-bold ${trend > 0 ? 'text-green-500' : 'text-red-400'}`}>vs last week</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-end gap-2 mt-4">
+              {weeklyTrends.map((week, i) => {
+                const pct = Math.max(8, (week.harmonyScore / maxScore) * barHeight)
+                const isLatest = i === weeklyTrends.length - 1
+                return (
+                  <div key={i} className="flex-1 flex flex-col items-center gap-1">
+                    <p className="text-[9px] font-bold text-slate-500">{week.harmonyScore}</p>
+                    <div
+                      className="w-full rounded-xl transition-all duration-700"
+                      style={{
+                        height: `${pct}px`,
+                        background: isLatest ? scoreColor(week.harmonyScore) : scoreColor(week.harmonyScore) + '60',
+                        boxShadow: isLatest ? `0 4px 12px ${scoreColor(week.harmonyScore)}40` : 'none',
+                      }}
+                    />
+                    <p className="text-[8px] text-slate-400 text-center leading-tight">
+                      {formatWeek(week.weekStart)}
+                    </p>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className={glass + ' p-5'}>
+            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-3">Conflicts Resolved Per Week</p>
+            <div className="space-y-2">
+              {weeklyTrends.map((week, i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <p className="text-xs text-slate-400 w-16 shrink-0">{formatWeek(week.weekStart)}</p>
+                  <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#00C58A] rounded-full transition-all"
+                      style={{ width: `${Math.min(100, (week.conflictsCount / 8) * 100)}%` }}
+                    />
+                  </div>
+                  <p className="text-xs font-black text-slate-600 w-6 text-right">{week.conflictsCount}</p>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-400 mt-3">
+              Higher conflicts resolved = more personalisation applied for your family's constraints.
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 const SLOT_ICON = {
   breakfast:   '🌅',
   lunch:       '☀️',
@@ -281,7 +388,7 @@ export default function ClinicalInsightsPage() {
     </div>
   )
 
-  const { memberInsights = [], harmonyScore, harmonyBreakdown, hasPlan, weekStart, conflictsResolved = [] } = data || {}
+  const { memberInsights = [], harmonyScore, harmonyBreakdown, hasPlan, weekStart, conflictsResolved = [], weeklyTrends = [] } = data || {}
   const totalGaps  = memberInsights.reduce((s, m) => s + (m.nutritionalGaps || []).length, 0)
   const highRisk   = memberInsights.reduce((s, m) => s + (m.nutritionalGaps || []).filter(g => g.risk === 'high').length, 0)
   const withMeds   = memberInsights.filter(m => (m.medSlots || []).length > 0).length
@@ -370,6 +477,8 @@ export default function ClinicalInsightsPage() {
             {memberInsights.map(m => <MemberCard key={m.id} m={m}/>)}
           </div>
         </div>
+
+        <TrendsSection weeklyTrends={weeklyTrends} />
 
         <div className={`${glass} p-5`}>
           <div className="flex items-start gap-3">

@@ -33,6 +33,17 @@ Indian language → respond in that language. Default to English if unsure.
 TONE: Warm, knowledgeable, like a trusted Indian family doctor + nutritionist.
 Use the family member names naturally (e.g. "Papa's diabetes means..." not "Member 2's diabetes...").
 Be specific, not generic. Reference the actual meal plan when relevant.
+
+OFF-PLAN MEAL DETECTION: If the user says they ate something outside their plan
+(e.g., "I had biryani at a wedding", "ate momos today", "ordered pizza for lunch",
+"had street food"), do TWO things:
+1. Respond normally — acknowledge what they ate, give nutritional context (approximate
+   calories, nutrients), and be supportive not judgmental.
+2. END your response with EXACTLY this marker on its own line (no spaces, no other text on that line):
+   ||ADJUST_PLAN||[food name]||[estimated kcal as number only]||
+   Example: ||ADJUST_PLAN||Biryani||450||
+   If you cannot estimate calories, use 0.
+Do NOT include this marker unless the user clearly logged eating something off-plan.
 `;
 
 function buildFamilyContext(family, members, latestPlan) {
@@ -118,8 +129,25 @@ router.post('/message', async (req, res) => {
       console.error('[Chat] Gemini error:', JSON.stringify(data).slice(0, 300));
       return res.status(500).json({ error: 'AI did not respond — try again' });
     }
-    const reply = data.candidates[0]?.content?.parts?.[0]?.text || '';
-    res.json({ reply: reply.trim() });
+    const aiText = (data.candidates[0]?.content?.parts?.[0]?.text || '').trim();
+
+    // ── Detect off-plan meal adjustment marker ─────────────────────────────
+    let adjustRecommended = false
+    let adjustFood = ''
+    let adjustKcal = 0
+    const adjustMarker = /\|\|ADJUST_PLAN\|\|(.+?)\|\|(\d+)\|\|/
+    const markerMatch = aiText.match(adjustMarker)
+    let cleanedAiText = aiText
+
+    if (markerMatch) {
+      adjustRecommended = true
+      adjustFood = markerMatch[1].trim()
+      adjustKcal = parseInt(markerMatch[2]) || 0
+      cleanedAiText = aiText.replace(/\|\|ADJUST_PLAN\|\|.+?\|\|\d+\|\|/, '').trim()
+      console.log(`[Chat] Off-plan detected: ${adjustFood} (~${adjustKcal} kcal)`)
+    }
+
+    res.json({ reply: cleanedAiText, adjustRecommended, adjustFood, adjustKcal });
   } catch (err) {
     console.error('[Chat] Error:', err.message);
     res.status(500).json({ error: err.message });

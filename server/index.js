@@ -313,6 +313,21 @@ app.get('/api/health/insights', async (req, res) => {
       }
     })
 
+    // ── Weekly trends: last 8 plans ───────────────────────────────────────────
+    const { data: allPlans } = await supabaseUser
+      .from('meal_plans')
+      .select('harmony_score, week_start, conflicts_resolved, created_at')
+      .eq('family_id', family.id)
+      .eq('generation_status', 'done')
+      .order('week_start', { ascending: false })
+      .limit(8)
+
+    const weeklyTrends = (allPlans || []).reverse().map(p => ({
+      weekStart:        p.week_start,
+      harmonyScore:     p.harmony_score || 0,
+      conflictsCount:   (p.conflicts_resolved || []).length,
+    }))
+
     res.json({
       family, memberInsights,
       harmonyScore: plan?.harmony_score || null,
@@ -320,11 +335,81 @@ app.get('/api/health/insights', async (req, res) => {
       hasPlan: !!plan,
       weekStart: plan?.week_start || null,
       conflictsResolved: plan?.conflicts_resolved || [],
+      weeklyTrends,
     })
   } catch (err) {
     console.error('[Health Insights]', err.message)
     res.status(500).json({ error: err.message })
   }
+})
+
+// ── PANTRY HELPER ─────────────────────────────────────────────────────────────
+async function getPantryClient(req) {
+  const token = (req.headers.authorization || '').replace('Bearer ', '')
+  if (!token) return { error: 'No auth', client: null, user: null, family: null }
+  const { createClient } = require('@supabase/supabase-js')
+  const sc = createClient(
+    process.env.VITE_SUPABASE_URL,
+    process.env.VITE_SUPABASE_ANON_KEY,
+    { global: { headers: { Authorization: `Bearer ${token}` } } }
+  )
+  const { data: { user } } = await sc.auth.getUser()
+  if (!user) return { error: 'Invalid token', client: null, user: null, family: null }
+  const { data: family } = await sc.from('families').select('id').eq('user_id', user.id).single()
+  if (!family) return { error: 'No family', client: null, user: null, family: null }
+  return { error: null, client: sc, user, family }
+}
+
+// ── PANTRY CRUD ───────────────────────────────────────────────────────────────
+app.get('/api/pantry', async (req, res) => {
+  try {
+    const { error, client, family } = await getPantryClient(req)
+    if (error) return res.status(401).json({ error })
+    const { data, error: e } = await client.from('pantry_items').select('*')
+      .eq('family_id', family.id).order('category').order('item_name')
+    if (e) throw e
+    res.json(data || [])
+  } catch(e) { res.status(500).json({ error: e.message }) }
+})
+
+app.post('/api/pantry', async (req, res) => {
+  try {
+    const { error, client, user, family } = await getPantryClient(req)
+    if (error) return res.status(401).json({ error })
+    const { item_name, quantity = '', category = 'other' } = req.body
+    if (!item_name?.trim()) return res.status(400).json({ error: 'item_name required' })
+    const { data, error: e } = await client.from('pantry_items')
+      .insert({ family_id: family.id, user_id: user.id, item_name: item_name.trim(), quantity, category })
+      .select().single()
+    if (e) throw e
+    res.json(data)
+  } catch(e) { res.status(500).json({ error: e.message }) }
+})
+
+app.patch('/api/pantry/:id', async (req, res) => {
+  try {
+    const { error, client, user } = await getPantryClient(req)
+    if (error) return res.status(401).json({ error })
+    const updates = {}
+    if (req.body.is_available !== undefined) updates.is_available = req.body.is_available
+    if (req.body.quantity !== undefined) updates.quantity = req.body.quantity
+    if (req.body.item_name !== undefined) updates.item_name = req.body.item_name.trim()
+    const { data, error: e } = await client.from('pantry_items')
+      .update(updates).eq('id', req.params.id).eq('user_id', user.id).select().single()
+    if (e) throw e
+    res.json(data)
+  } catch(e) { res.status(500).json({ error: e.message }) }
+})
+
+app.delete('/api/pantry/:id', async (req, res) => {
+  try {
+    const { error, client, user } = await getPantryClient(req)
+    if (error) return res.status(401).json({ error })
+    const { error: e } = await client.from('pantry_items')
+      .delete().eq('id', req.params.id).eq('user_id', user.id)
+    if (e) throw e
+    res.json({ deleted: true })
+  } catch(e) { res.status(500).json({ error: e.message }) }
 })
 
 const distPath = path.join(__dirname, '..', 'dist')
