@@ -121,25 +121,31 @@ export default function RecipesPage() {
 
     try {
       let q = supabase
-        .from('recipes')
-        .select('recipe_name,diet,course,cuisine,total_time_mins', { count: 'exact' })
+        .from('recepies')
+        .select('"RecipeName","Diet","Course","Cuisine","TotalTimeInMins"', { count: 'exact' })
         .range(newPage * PAGE_SIZE, (newPage + 1) * PAGE_SIZE - 1)
-        .order('recipe_name', { ascending: true })
+        .order('RecipeName', { ascending: true })
 
       if (newQuery.trim()) {
-        q = q.ilike('recipe_name', `%${newQuery.trim()}%`)
+        q = q.ilike('RecipeName', `%${newQuery.trim()}%`)
       }
       if (newDiet) {
-        q = q.ilike('diet', `%${newDiet}%`)
+        q = q.ilike('Diet', `%${newDiet}%`)
       }
       if (newCourse) {
-        q = q.ilike('course', `%${newCourse}%`)
+        q = q.ilike('Course', `%${newCourse}%`)
       }
 
       const { data, error, count } = await q
       if (error) throw error
 
-      const rows = data || []
+      const rows = (data || []).map(r => ({
+        recipe_name: r.RecipeName,
+        diet: r.Diet,
+        course: r.Course,
+        cuisine: r.Cuisine,
+        total_time_mins: r.TotalTimeInMins,
+      }))
       if (append) {
         setRecipes(prev => [...prev, ...rows])
       } else {
