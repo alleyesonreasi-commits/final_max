@@ -100,8 +100,11 @@ function HarmonyRingMini({ score }) {
 
 function MemberCard({ m }) {
   const [open, setOpen] = useState(false)
-  const hasGaps = m.nutritionalGaps.length > 0
-  const hasMeds = m.medSlots.length > 0
+  const gaps = m.nutritionalGaps || []
+  const meds = m.medSlots || []
+  const conditions = m.health_conditions || []
+  const hasGaps = gaps.length > 0
+  const hasMeds = meds.length > 0
 
   return (
     <div className={glass}>
@@ -121,7 +124,7 @@ function MemberCard({ m }) {
         <div className="flex items-center gap-2">
           {hasGaps && (
             <span className="w-5 h-5 rounded-full bg-amber-100 flex items-center justify-center">
-              <span className="text-[10px] font-black text-amber-600">{m.nutritionalGaps.length}</span>
+              <span className="text-[10px] font-black text-amber-600">{gaps.length}</span>
             </span>
           )}
           {hasMeds && <Pill size={14} className="text-purple-400"/>}
@@ -162,11 +165,11 @@ function MemberCard({ m }) {
             <BMIGauge bmi={m.bmi} category={m.bmiCategory}/>
           </div>
 
-          {m.health_conditions.length > 0 && (
+          {conditions.length > 0 && (
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-2">Active Conditions</p>
               <div className="flex flex-wrap gap-2">
-                {m.health_conditions.map(c => (
+                {conditions.map(c => (
                   <span key={c} className="px-3 py-1.5 rounded-full bg-red-50 text-red-600 border border-red-100 text-xs font-bold">
                     {c.replace(/_/g,' ')}
                   </span>
@@ -175,11 +178,11 @@ function MemberCard({ m }) {
             </div>
           )}
 
-          {m.nutritionalGaps.length > 0 && (
+          {gaps.length > 0 && (
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-3">Nutritional Risk Flags</p>
               <div className="space-y-2.5">
-                {m.nutritionalGaps.map((gap, i) => {
+                {gaps.map((gap, i) => {
                   const rc = RISK_COLOR[gap.risk] || RISK_COLOR.medium
                   return (
                     <div key={i} className={`border rounded-2xl p-3.5 ${rc.badge}`}>
@@ -199,11 +202,11 @@ function MemberCard({ m }) {
             </div>
           )}
 
-          {m.medSlots.length > 0 && (
+          {meds.length > 0 && (
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-wide mb-3">Medication Schedule</p>
               <div className="space-y-2">
-                {m.medSlots.map((med, i) => (
+                {meds.map((med, i) => (
                   <div key={i} className="flex items-center gap-3 bg-purple-50/80 border border-purple-100 rounded-2xl px-4 py-3">
                     <span className="text-lg shrink-0">{SLOT_ICON[med.slot]}</span>
                     <div className="flex-1 min-w-0">
@@ -216,7 +219,7 @@ function MemberCard({ m }) {
             </div>
           )}
 
-          {m.nutritionalGaps.length === 0 && m.health_conditions.length === 0 && (
+          {gaps.length === 0 && conditions.length === 0 && (
             <div className="flex items-center gap-3 bg-green-50 border border-green-100 rounded-2xl px-4 py-3.5">
               <Shield size={20} className="text-[#00C58A] shrink-0"/>
               <div>
@@ -245,6 +248,7 @@ export default function ClinicalInsightsPage() {
     setLoading(true); setError('')
     try {
       const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) throw new Error('Session expired — please sign in again')
       const res = await fetch('/api/health/insights', {
         headers: { Authorization: `Bearer ${session.access_token}` }
       })
@@ -278,9 +282,9 @@ export default function ClinicalInsightsPage() {
   )
 
   const { memberInsights = [], harmonyScore, harmonyBreakdown, hasPlan, weekStart, conflictsResolved = [] } = data || {}
-  const totalGaps  = memberInsights.reduce((s, m) => s + m.nutritionalGaps.length, 0)
-  const highRisk   = memberInsights.reduce((s, m) => s + m.nutritionalGaps.filter(g => g.risk === 'high').length, 0)
-  const withMeds   = memberInsights.filter(m => m.medSlots.length > 0).length
+  const totalGaps  = memberInsights.reduce((s, m) => s + (m.nutritionalGaps || []).length, 0)
+  const highRisk   = memberInsights.reduce((s, m) => s + (m.nutritionalGaps || []).filter(g => g.risk === 'high').length, 0)
+  const withMeds   = memberInsights.filter(m => (m.medSlots || []).length > 0).length
 
   return (
     <div className="min-h-screen pb-28"><Bg/>

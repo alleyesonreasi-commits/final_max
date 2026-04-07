@@ -240,15 +240,6 @@ app.use('/api/grocery', groceryRouter);
 const recipeGenRouter = require('./routes/recipeGen');
 app.use('/api/recipe-gen', recipeGenRouter);
 
-
-const distPath = path.join(__dirname, '..', 'dist')
-if (process.env.NODE_ENV === 'production') {
-  app.use(express.static(distPath))
-  app.get('/{*any}', (req, res) => {
-    res.sendFile(path.join(distPath, 'index.html'))
-  })
-}
-
 // ── CLINICAL INSIGHTS ─────────────────────────────────────────────────────────
 app.get('/api/health/insights', async (req, res) => {
   try {
@@ -310,7 +301,7 @@ app.get('/api/health/insights', async (req, res) => {
       if (conditions.includes('obesity')) gaps.push({ nutrient: 'Fibre', risk: 'medium', note: 'Target 25g per 1000 kcal per ICMR DGI_2024', action: 'Millets 20-30% of cereal + whole grains + pulses' })
       if (conditions.includes('pcos')) gaps.push({ nutrient: 'Glycemic Load + Iron', risk: 'high', note: 'PCOS linked to insulin resistance', action: 'Low GI diet + iron-rich foods + anti-inflammatory: turmeric, flaxseed' })
       if (conditions.includes('hypothyroid')) gaps.push({ nutrient: 'Iodine', risk: 'medium', note: 'Iodized salt essential per ICMR', action: 'Use iodized salt; cook goitrogens (cabbage, cauliflower) — never raw' })
-      if ((m.dietary_type || '').includes('veg') && !m.dietary_type.includes('egg')) gaps.push({ nutrient: 'Vitamin B12', risk: 'medium', note: 'B12 found only in animal foods', action: 'Include dairy + curd daily; consider supplement if strictly vegan' })
+      if ((m.dietary_type || '').includes('veg') && !(m.dietary_type || '').includes('egg')) gaps.push({ nutrient: 'Vitamin B12', risk: 'medium', note: 'B12 found only in animal foods', action: 'Include dairy + curd daily; consider supplement if strictly vegan' })
       if (m.age >= 60) gaps.push({ nutrient: 'Calcium', risk: 'medium', note: 'Elderly need ~844mg/day — ICMR Table 16.1', action: '200-400ml milk/curd daily + 30g oilseeds/nuts' })
       if (m.age >= 13 && m.age < 18) gaps.push({ nutrient: 'Calcium', risk: 'medium', note: 'Adolescents 850-1050mg/day — ICMR DGI_2024 Page 38', action: 'Ragi, sesame, foxtail millet + daily milk/curd' })
       return {
@@ -335,6 +326,14 @@ app.get('/api/health/insights', async (req, res) => {
     res.status(500).json({ error: err.message })
   }
 })
+
+const distPath = path.join(__dirname, '..', 'dist')
+if (process.env.NODE_ENV === 'production') {
+  app.use(express.static(distPath))
+  app.get('/{*any}', (req, res) => {
+    res.sendFile(path.join(distPath, 'index.html'))
+  })
+}
 
 const prodPort = process.env.NODE_ENV === 'production' ? 5000 : PORT
 app.listen(prodPort, () => {
