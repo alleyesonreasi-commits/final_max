@@ -1,13 +1,14 @@
 # NutriNext / ParivarSehat AI
 
 A family nutrition planning app for Indian households — minimalist, premium UI.
+Prepared for BIC 2025 Grand Finale (April 17–18, 2026).
 
 ## Stack
 - **Frontend**: React 19 + Vite + Tailwind CSS v4
 - **Backend**: Express 5 API server (Sarvam AI voice, Gemini AI chat)
 - **Auth**: Supabase Auth (direct from frontend)
 - **Database**: Supabase PostgreSQL
-- **AI**: Gemini 2.5 Pro (meal plan + profile chat), Sarvam AI (voice STT/TTS)
+- **AI**: Gemini 2.5 Flash (meal plan + profile chat + grocery + recipe), Sarvam AI (voice STT/TTS)
 
 ## Project Structure
 ```
@@ -24,14 +25,14 @@ server/
 │   ├── medicationRules.js        # 12 medication interaction rules
 │   ├── conflict.js               # 6-level conflict detection (L1 allergy→L6 preferences)
 │   ├── obmp.js                   # One Base Many Plates — per-member plate modifications
-│   ├── budgetEngine.js           # Regional food cost baselines + budget splitting
+│   ├── budgetEngine.js           # Regional food cost baselines + budget splitting (40+ cities)
 │   ├── harmonyScore.js           # Family dietary harmony scoring (0-100)
 │   └── calorieCalculator.js      # ICMR calorie target ±400 kcal for goals
 ├── routes/
 │   ├── mealGen.js                # Meal plan generation (3 Gemini calls: staples, meals, buffer)
-│   ├── recipeGen.js              # Recipe detail (DB-first + Gemini fallback, deterministic warning injection)
-│   ├── grocery.js                # Grocery list (perishables via Gemini, cached in grocery_lists table)
-│   └── chat.js                  # AI Chat (Gemini 2.5 Flash, family context injection, multilingual)
+│   ├── recipeGen.js              # Recipe detail (DB-first from `recepies` table + Gemini fallback)
+│   ├── grocery.js                # Grocery list (perishables via Gemini, null-safe user_id guard)
+│   └── chat.js                   # AI Chat (Gemini 2.5 Flash, family context injection, multilingual)
 src/
 ├── lib/supabase.js               # Supabase client
 ├── contexts/AuthContext.jsx      # Auth state management
@@ -46,20 +47,21 @@ src/
 │   ├── RegisterPage.jsx          # Register
 │   ├── Dashboard.jsx             # Dashboard (HarmonyRing, MemberCards, QuickActions)
 │   ├── FamilySetup.jsx           # Profile setup (AI chat or form wizard)
-│   ├── MealPlanPage.jsx          # Weekly meal plan (context → generate → results)
+│   ├── MealPlanPage.jsx          # Weekly meal plan (context → generate → results, DB-based profile check)
 │   ├── RecipePage.jsx            # Recipe detail (DB + Gemini, step tracking, clinical warnings)
+│   ├── RecipesPage.jsx           # Recipe database browser (12,771 Indian recipes, search + filter)
 │   ├── GroceryPage.jsx           # Grocery lists (perishables/staples/buffer, tick-off, budget tracking)
 │   ├── ChatPage.jsx              # AI Chat (voice overlay, Sarvam STT/TTS, quick chips, chat history)
 │   ├── ProfilePage.jsx           # Editable family profile (household settings, members, account)
 │   ├── ClinicalInsightsPage.jsx  # Clinical insights (BMI, nutritional gaps, medication timeline, harmony score)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
-├── App.jsx                       # Router + route definitions
+├── App.jsx                       # Router + route definitions + BottomNav wiring
 ├── main.jsx                      # React entry point
 └── index.css                     # Tailwind v4
 supabase/
 ├── schema.sql                    # Base tables (families, family_members)
-├── migration_weekly_contexts_budgets.sql  # monthly_budgets + weekly_contexts
-├── migration_meal_plans.sql      # meal_plans + grocery_lists
+├── migration_weekly_contexts_budgets.sql  # monthly_budgets + weekly_contexts + member_weekly_contexts
+├── migration_meal_plans.sql      # meal_plans + grocery_lists + recepies
 └── migration_chat_messages.sql   # chat_messages for AI chat history
 ```
 
@@ -79,6 +81,7 @@ supabase/
 - `POST /api/chat/message` — AI Chat (Gemini with family context, multilingual)
 - `GET /api/chat/ping` — Chat health check
 - `GET /api/health/insights` — Clinical insights (auth required, BMI, nutritional gaps, medication slots)
+- `GET /api/grocery/perishables` — Gemini-generated perishable grocery list
 
 ## Environment Variables (Replit Secrets)
 - `VITE_SUPABASE_URL` — Supabase project URL
@@ -89,20 +92,20 @@ supabase/
 - `NODE_ENV` — Set to `production` in production environment
 
 ## Routes
-| Path | Access | Component |
-|------|--------|-----------|
-| `/login` | Public | LoginPage |
-| `/register` | Public | RegisterPage |
-| `/dashboard` | Protected | Dashboard |
-| `/family-setup` | Protected | FamilySetup |
-| `/meal-plan` | Protected | MealPlanPage |
-| `/recipe` | Protected | RecipePage |
-| `/chat` | Protected | ChatPage |
-| `/grocery` | Protected | GroceryPage |
-| `/profile` | Protected | ProfilePage |
-| `/health` | Protected | ClinicalInsightsPage |
-| `/recipes` | Protected | ComingSoon |
-| `/` & `/*` | — | Redirect to login/dashboard |
+| Path | Access | Component | BottomNav |
+|------|--------|-----------|-----------|
+| `/login` | Public | LoginPage | No |
+| `/register` | Public | RegisterPage | No |
+| `/dashboard` | Protected | Dashboard | Yes |
+| `/family-setup` | Protected | FamilySetup | No |
+| `/meal-plan` | Protected | MealPlanPage | Yes |
+| `/recipe` | Protected | RecipePage | Yes |
+| `/chat` | Protected | ChatPage | Yes |
+| `/grocery` | Protected | GroceryPage | Yes |
+| `/profile` | Protected | ProfilePage | Yes |
+| `/health` | Protected | ClinicalInsightsPage | Yes |
+| `/recipes` | Protected | RecipesPage | Yes |
+| `/` & `/*` | — | Redirect to login/dashboard | No |
 
 ## AI Models (permanent — do not change)
 - **Gemini**: `gemini-2.5-flash` (REST API v1beta)
@@ -115,6 +118,15 @@ supabase/
 - Robust JSON repair for truncated Gemini responses
 - Conflict engine: L1 allergy → L2 religious → L3 medication → L4 clinical → L5 goals → L6 preferences
 
+## Clinical Engine (5,000+ lines, zero-AI deterministic logic)
+- **conflict.js**: 6-level conflict detection (L1 allergy → L6 preferences)
+- **obmp.js**: One Base Many Plates — per-member plate modifications (pull-before technique)
+- **medicationRules.js**: 12 drug interaction rules (Warfarin, Metformin, Levothyroxine, etc.)
+- **harmonyScore.js**: Family dietary harmony scoring (0-100) with transparent breakdown
+- **budgetEngine.js**: 40+ Indian city baselines, 40/50/10 budget split, eating-out multipliers
+- **calorieCalculator.js**: ICMR-based calorie targets with goal adjustments
+- **icmrConstants.js**: Full ICMR-NIN 2024 nutrition tables, GI values, macro targets
+
 ## Development
 ```bash
 npm run dev     # Vite (5000) + Express (3001)
@@ -124,14 +136,30 @@ npm start       # Production server (serves dist/ + API on 5000)
 
 ## Database
 - SQL migration order: schema.sql → migration_weekly_contexts_budgets.sql → migration_meal_plans.sql → migration_chat_messages.sql
+- All migrations have been applied (tables exist in Supabase)
 - RLS enabled: users can only read/write their own data
 - Backend uses `supabaseAdmin` (service role key) for meal plan saves
 
-## Recipe Database
-- Table: `recepies` (lowercase columns: `recipe_name`, `cuisine`, `course`, `diet`, `total_time_mins`, `servings`, `ingredients`, `instructions`)
-- DB-first lookup in `recipeGen.js` — Gemini fallback only when DB misses
-- Deterministic `injectMemberWarnings()` for clinical safety (zero AI for warning injection)
-- Conflict levels: L1 allergy → L2 religious → L3 medication → L4 clinical → L5 goals → L6 preferences
+### Tables
+| Table | Purpose |
+|-------|---------|
+| `families` | Household profile (region, diet baseline, appliances, meals/day) |
+| `family_members` | Per-member data (age, gender, health, diet, allergies, medications, fasting) |
+| `meal_plans` | Generated 7-day meal plans (days JSON, harmony score, nutritional summary) |
+| `grocery_lists` | Grocery lists by type (staples, perishables, buffer) with costs |
+| `recepies` | 12,771 Indian recipes (recipe_name, cuisine, course, diet, time, ingredients, instructions) |
+| `monthly_budgets` | Per-family monthly food budget with staples/perishables/buffer split |
+| `weekly_contexts` | Weekly cooking preferences (eating out, cooking time, special requests) |
+| `member_weekly_contexts` | Per-member weekly context (goals, weight, medications, fasting, tiffin) |
+| `chat_messages` | AI chat history (per-user, per-session) |
+
+## Bug Fixes Applied
+1. **Grocery perishables user_id null crash** — Added null-safe guard in `grocery.js` STEP 6; skips DB save if no user_id found instead of crashing with NOT NULL violation
+2. **MealPlanPage profile_complete false lockout** — Replaced unreliable `user_metadata.profile_complete` check with direct `families` table lookup via `maybeSingle()`
+3. **Recipe table name mismatch** — Standardized on `recepies` (with 'e') across all files: `mealGen.js`, `recipeGen.js`, `RecipesPage.jsx`
+4. **Bottom navigation missing** — Created `BottomNav.jsx` and wired to all protected routes except `/family-setup`
 
 ## DO NOT MODIFY
-- AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, Dashboard.jsx, ProtectedRoute.jsx
+- AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, ProtectedRoute.jsx
+- Clinical engine files (conflict.js, obmp.js, medicationRules.js, harmonyScore.js, budgetEngine.js, calorieCalculator.js, icmrConstants.js)
+- Recipe table name is `recepies` (not `recipes`) — do not change
