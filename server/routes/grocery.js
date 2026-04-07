@@ -13,7 +13,6 @@ function getAdmin() {
 
 const GEMINI_MODELS = [
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent',
 ];
 
 function repairTruncatedGroceryJSON(text) {

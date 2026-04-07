@@ -20,7 +20,7 @@ const JOB_TTL_MS = 10 * 60 * 1000;
 function scheduleJobCleanup(jobId) {
   setTimeout(() => jobs.delete(jobId), JOB_TTL_MS);
 }
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
 async function callGemini(prompt, apiKey, maxTokens = 8192) {
   const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {

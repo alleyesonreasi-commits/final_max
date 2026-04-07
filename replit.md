@@ -104,7 +104,7 @@ supabase/
 | `/` & `/*` | — | Redirect to login/dashboard |
 
 ## AI Models (permanent — do not change)
-- **Gemini**: `gemini-2.5-pro` (REST API v1beta)
+- **Gemini**: `gemini-2.5-flash` (REST API v1beta)
 - **Sarvam STT**: `saarika:v2`
 - **Sarvam TTS**: `bulbul:v2`, speaker `anushka`
 
