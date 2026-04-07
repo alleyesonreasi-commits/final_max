@@ -234,26 +234,72 @@ router.post('/', async (req, res) => {
       if (!apiKey) return res.status(500).json({ error: 'GEMINI_API_KEY not configured and recipe not found in database' });
 
       console.log(`[RecipeGen] No DB match for "${recipeName}" — generating via Gemini`);
+      let memberContext = '';
+      if (memberPlates && Object.keys(memberPlates).length > 0) {
+        memberContext = '\n\nFAMILY MEMBER MODIFICATIONS (inject these as memberWarnings at the correct step):\n';
+        for (const [name, plate] of Object.entries(memberPlates)) {
+          if (plate.modifications && plate.modifications.length > 0) {
+            memberContext += `${name} [modification]: ${plate.modifications.map(m => m.text || m).join('; ')}\n`;
+          }
+          if (plate.pullBefore && plate.pullBefore.length > 0) {
+            memberContext += `${name} [pullBefore]: ${plate.pullBefore.map(p => p.text || p).join('; ')}\n`;
+          }
+          if (plate.withheld && plate.withheld.length > 0) {
+            memberContext += `${name} [clinicalWarning]: ${plate.withheld.map(w => w.text || w).join('; ')}\n`;
+          }
+          const addItems = plate.additives || plate.additions || [];
+          if (addItems.length > 0) {
+            memberContext += `${name} [additive at serving]: ${addItems.map(a => a.text || a).join('; ')}\n`;
+          }
+        }
+      }
       const prompt = `You are an expert Indian cook. Generate a detailed recipe for "${recipeName}".
 Family size: ${familySize || 4} people
 Meal type: ${mealType || 'main course'}
-
-Return ONLY valid JSON, no markdown:
-{
-  "ingredients": ["1 cup basmati rice", "2 tbsp oil", "1 tsp cumin seeds"],
-  "instructions": ["Wash and soak rice for 20 minutes.", "Heat oil in a pan and add cumin seeds.", "Add rice and fry for 2 minutes.", "Add 2 cups water, salt and cook covered for 15 minutes.", "Fluff with fork and serve hot."],
-  "cuisine": "North Indian",
-  "prepTimeMin": 30,
-  "servings": 4,
-  "course": "main"
-}`;
+${memberContext}
+` +
+  `===OUTPUT FORMAT — RETURN ONLY THIS VALID JSON, NO MARKDOWN===\n` +
+  `{\n` +
+  `  "ingredients": ["500g toor dal", "2 tomatoes", "salt to taste"],\n` +
+  `  "steps": [\n` +
+  `    {\n` +
+  `      "stepNum": 1,\n` +
+  `      "title": "Soak the dal",\n` +
+  `      "text": "Wash and soak the toor dal in cold water for 20 minutes.",\n` +
+  `      "memberWarnings": []\n` +
+  `    },\n` +
+  `    {\n` +
+  `      "stepNum": 2,\n` +
+  `      "title": "Season with salt",\n` +
+  `      "text": "Add salt, turmeric and pressure cook for 3 whistles.",\n` +
+  `      "memberWarnings": [\n` +
+  `        { "member": "Papa", "type": "modification", "text": "Use half quantity of salt — add lemon juice instead for flavour (hypertension)" },\n` +
+  `        { "member": "Dadi", "type": "pullBefore", "text": "Pull Dadi's portion BEFORE adding salt to the pot (kidney CKD)" }\n` +
+  `      ]\n` +
+  `    }\n` +
+  `  ],\n` +
+  `  "prepTimeMin": 30,\n` +
+  `  "servings": 4,\n` +
+  `  "nutritionPerServing": { "calories": 180, "proteinG": 9, "carbsG": 28, "fatG": 3 }\n` +
+  `}\n\n` +
+  `CRITICAL RULES FOR memberWarnings:\n` +
+  `1. ONLY inject warnings at steps where the relevant ingredient is actually used.\n` +
+  `2. ONLY use warnings from the pre-computed per-member plates — do not invent new clinical rules.\n` +
+  `3. Types must be exactly: "modification" | "pullBefore" | "additive" | "clinicalWarning"\n` +
+  `4. If a member has no modification for a step, do not include them in that step's memberWarnings.\n` +
+  `5. The "additive" warning should appear at the LAST step (plating/serving).`;
       const generated = await callGemini(prompt, apiKey);
       rawIngredients = generated.ingredients || [];
-      rawInstructions = generated.instructions || [];
       cuisine = generated.cuisine || 'Indian';
       prepTimeMin = generated.prepTimeMin || 30;
       servings = generated.servings || familySize || 4;
       course = generated.course || '';
+
+      if (generated.steps && Array.isArray(generated.steps)) {
+        const ingredients = parseIngredients(rawIngredients);
+        return res.json({ recipeName, ingredients, steps: generated.steps, cuisine, prepTimeMin, servings, course, dbFound });
+      }
+      rawInstructions = generated.instructions || [];
     }
 
     const ingredients = parseIngredients(rawIngredients);

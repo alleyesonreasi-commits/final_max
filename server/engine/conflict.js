@@ -45,8 +45,8 @@ function detectConflicts(family, members) {
     // LEVEL 4 — Clinical conditions (using ICMR-verified directives)
     const conditions = member.health_conditions || [];
 
-    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes')) {
-      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: 'diabetes' });
+    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes') || conditions.includes('diabetes_type_1')) {
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: conditions.includes('diabetes_type_1') ? 'diabetes_type_1' : 'diabetes' });
       hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.diabetes_type_2.geminiDirective}`);
     }
 
@@ -87,6 +87,18 @@ function detectConflicts(family, members) {
 
     if (conditions.includes('obesity')) {
       hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: ${ICMR_CLINICAL_RULES.obesity.geminiDirective}`);
+    }
+
+    const pregStages = ['pregnancy_t1', 'pregnancy_t2', 'pregnancy_t3'];
+    const activePregStage = pregStages.find(s => conditions.includes(s));
+    if (activePregStage) {
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: activePregStage });
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: Pregnant (${activePregStage.replace('pregnancy_', 'trimester ')}). Extra calories per ICMR. Include iron/folate-rich foods. Avoid raw papaya, excess caffeine, ajinomoto. No salt restriction even for pregnancy-induced hypertension (NIN_2011).`);
+    }
+    if (conditions.includes('lactating_0_6m') || conditions.includes('lactating_7_12m')) {
+      const stage = conditions.includes('lactating_0_6m') ? '0–6 months' : '7–12 months';
+      conflicts.push({ level: 4, type: 'clinical', member: member.name, detail: 'lactating' });
+      hardConstraints.push(`LEVEL-4 CLINICAL — ${member.name}: Lactating (${stage}). Extra 550–675 kcal/day per ICMR. High protein, calcium, iron. Continue IFA supplement. Include galactagogues (fenugreek, garlic, cumin).`);
     }
 
     // Age-based rules

@@ -158,7 +158,7 @@ export default function RecipePage() {
   const memberNames = Object.keys(memberPlates || {})
   const courseKey = (mealType || recipe.course || 'default').toLowerCase()
   const emoji = COURSE_EMOJI[courseKey] || COURSE_EMOJI.default
-  const totalWarnings = (recipe.steps || []).reduce((s, step) => s + (step.warnings || []).length, 0)
+  const totalWarnings = (recipe.steps || []).reduce((s, step) => s + (step.memberWarnings || step.warnings || []).length, 0)
 
   return (
     <div className="min-h-screen pb-24">{bg}
@@ -301,44 +301,52 @@ export default function RecipePage() {
             {(recipe.steps || []).map((step, idx) => {
               const done = doneSteps.has(idx)
               return (
-                <div key={idx}>
-                  <div className="flex gap-3 cursor-pointer" onClick={() => toggleStep(idx)}>
-                    <div className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 transition-all ${
-                      done
-                        ? 'bg-[#00C58A]'
-                        : 'bg-gradient-to-br from-[#00C58A] to-[#00A572]'
+                <div key={step.stepNum || idx} className="space-y-2">
+                  <div className="flex items-start gap-3 cursor-pointer" onClick={() => toggleStep(idx)}>
+                    <span className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 transition-all ${
+                      done ? 'bg-[#00C58A]' : 'bg-[#00C58A]/10'
                     }`}>
                       {done
                         ? <CheckCircle2 size={16} className="text-white"/>
-                        : <span className="text-white text-xs font-black">{idx + 1}</span>
+                        : <span className="text-[#00C58A] font-black text-sm">{step.stepNum || idx + 1}</span>
                       }
+                    </span>
+                    <div className="flex-1 pt-0.5">
+                      {step.title && (
+                        <p className="text-xs font-black text-slate-400 uppercase tracking-wide mb-0.5">{step.title}</p>
+                      )}
+                      <p className={`text-sm leading-relaxed transition-all ${
+                        done ? 'text-slate-400 line-through' : 'text-slate-700'
+                      }`}>{step.text}</p>
                     </div>
-                    <p className={`text-sm leading-relaxed flex-1 pt-0.5 transition-all ${
-                      done ? 'text-slate-400 line-through' : 'text-slate-700'
-                    }`}>{step.text}</p>
                   </div>
-                  {(step.memberWarnings || step.warnings || []).length > 0 && (
-                    <div className="ml-10 mt-2 space-y-1.5">
-                      {(step.memberWarnings || step.warnings || []).map((w, wi) => {
-                        const memberName = w.member || ''
-                        const warningText = w.text || (typeof w === 'string' ? w : '')
-                        const type = w.type || 'modification'
-                        const style = WARNING_STYLES[type] || WARNING_STYLES.modification
-                        return (
-                          <div key={wi} className={`flex items-start gap-2 px-3 py-2 rounded-xl border ${style.bg}`}>
-                            <span className="text-sm shrink-0 mt-0.5">{style.icon}</span>
-                            <p className={`text-xs font-semibold leading-snug ${style.text}`}>
-                              {memberName && <span className="font-black">{memberName}: </span>}
-                              {warningText}
-                            </p>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                  {idx < (recipe.steps || []).length - 1 && !done && (
-                    <div className="ml-10 mt-3 border-b border-slate-100"/>
-                  )}
+                  {(step.memberWarnings || step.warnings || []).map((w, wi) => {
+                    const memberName = w.member || ''
+                    const warningText = w.text || (typeof w === 'string' ? w.replace(/^⚠\s*/, '') : '')
+                    const type = w.type || 'modification'
+                    const styles = {
+                      modification:    'bg-amber-50 border-amber-100 text-amber-800',
+                      pullBefore:      'bg-blue-50 border-blue-100 text-blue-800',
+                      additive:        'bg-emerald-50 border-emerald-100 text-emerald-800',
+                      clinicalWarning: 'bg-red-50 border-red-100 text-red-700',
+                    }
+                    const icons = {
+                      modification:    '⚠️',
+                      pullBefore:      '🖐',
+                      additive:        '➕',
+                      clinicalWarning: '🩺',
+                    }
+                    return (
+                      <div key={wi}
+                        className={`ml-10 flex items-start gap-2 border rounded-xl px-3 py-2 ${styles[type] || styles.modification}`}>
+                        <span className="text-sm shrink-0 mt-0.5">{icons[type] || '⚠️'}</span>
+                        <p className="text-xs font-semibold leading-snug">
+                          {memberName && <span className="font-black">{memberName}: </span>}
+                          {warningText}
+                        </p>
+                      </div>
+                    )
+                  })}
                 </div>
               )
             })}

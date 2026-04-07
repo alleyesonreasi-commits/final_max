@@ -46,13 +46,18 @@ CREATE INDEX IF NOT EXISTS idx_leftovers_family ON leftover_items(family_id, exp
 -- Meal feedback table
 CREATE TABLE IF NOT EXISTS meal_feedback (
   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
-  family_id uuid,
-  meal_plan_id uuid,
-  day_index integer,
-  meal_type text,
-  rating integer,
+  family_id uuid REFERENCES families(id) ON DELETE CASCADE NOT NULL,
+  meal_plan_id uuid REFERENCES meal_plans(id) ON DELETE CASCADE NOT NULL,
+  day_index integer NOT NULL,
+  meal_type text NOT NULL,
+  rating integer CHECK (rating >= 1 AND rating <= 5),
   liked boolean,
   skip_reason text,
-  created_at timestamptz DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(family_id, meal_plan_id, day_index, meal_type)
 );
 CREATE INDEX IF NOT EXISTS idx_meal_feedback_plan ON meal_feedback(meal_plan_id);
+ALTER TABLE meal_feedback ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "feedback_select" ON meal_feedback FOR SELECT USING (auth.uid() = (SELECT user_id FROM families WHERE id = family_id));
+CREATE POLICY "feedback_insert" ON meal_feedback FOR INSERT WITH CHECK (auth.uid() = (SELECT user_id FROM families WHERE id = family_id));
+CREATE POLICY "feedback_update" ON meal_feedback FOR UPDATE USING (auth.uid() = (SELECT user_id FROM families WHERE id = family_id));

@@ -19,7 +19,7 @@ function computeMemberModifiers(members) {
     if (rel === 'jain_rules') withheld.push('potato', 'carrot', 'radish', 'beetroot', 'turnip', 'ginger', 'leek', 'spring onion', 'scallion');
 
     // Clinical modifications (ICMR-based)
-    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes')) {
+    if (conditions.includes('diabetes_type_2') || conditions.includes('diabetes') || conditions.includes('diabetes_type_1')) {
       mods.push('Reduce rice portion to max 150g; prefer whole wheat/millet roti (ICMR GI: rice=78 high, chapati=62 medium)');
       mods.push('No sugar in preparation; no maida or refined ingredients');
       additives.push('1 tsp flaxseed meal mixed in dough');

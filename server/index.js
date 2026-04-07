@@ -621,12 +621,14 @@ app.patch('/api/leftovers/:id', async (req, res) => {
 })
 
 // ── MEAL FEEDBACK ─────────────────────────────────────────────────────────────
-app.get('/api/meal-feedback/:mealPlanId', async (req, res) => {
+app.get('/api/meal-feedback', async (req, res) => {
   try {
     const auth = await getServiceAuth(req)
     if (auth.error) return res.status(401).json({ error: auth.error })
+    const { meal_plan_id } = req.query
+    if (!meal_plan_id) return res.status(400).json({ error: 'meal_plan_id required' })
     const { data, error } = await auth.client.from('meal_feedback').select('*')
-      .eq('meal_plan_id', req.params.mealPlanId).eq('family_id', auth.family.id)
+      .eq('meal_plan_id', meal_plan_id).eq('family_id', auth.family.id)
     if (error) throw error
     res.json({ feedback: data || [] })
   } catch (err) { res.status(500).json({ error: err.message }) }

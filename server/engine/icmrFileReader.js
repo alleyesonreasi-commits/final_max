@@ -90,7 +90,7 @@ function getFoodInteractionWarnings(members) {
       );
     }
 
-    if (conds.includes('diabetes_type_2') || conds.includes('diabetes')) {
+    if (conds.includes('diabetes_type_2') || conds.includes('diabetes') || conds.includes('diabetes_type_1')) {
       warnings.push(
         `${member.name} [DIABETES — ICMR Part 3 GI Table]: ` +
         `High GI foods to avoid: white rice (GI=78), maida/white bread (GI=73), potato (GI=85), ` +

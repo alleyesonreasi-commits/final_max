@@ -80,7 +80,7 @@ export default function MealPlanPage() {
   async function loadFeedback(planId) {
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch(`/api/meal-feedback/${planId}`, {
+      const res = await fetch(`/api/meal-feedback?meal_plan_id=${planId}`, {
         headers: { Authorization: `Bearer ${session?.access_token}` }
       })
       if (res.ok) {
@@ -94,13 +94,20 @@ export default function MealPlanPage() {
 
   async function submitFeedback(dayIndex, mealType, liked, skipReason) {
     const key = `${dayIndex}_${mealType}`
-    setFeedback(prev => ({ ...prev, [key]: { liked, skip_reason: skipReason } }))
+    const payload = {
+      meal_plan_id: mealPlan?.id,
+      day_index: dayIndex,
+      meal_type: mealType,
+      liked: skipReason ? null : liked,
+      skip_reason: skipReason || null,
+    }
+    setFeedback(prev => ({ ...prev, [key]: { liked: payload.liked, skip_reason: payload.skip_reason } }))
     try {
       const { data: { session } } = await supabase.auth.getSession()
       await fetch('/api/meal-feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
-        body: JSON.stringify({ meal_plan_id: mealPlan?.id, day_index: dayIndex, meal_type: mealType, liked, skip_reason: skipReason })
+        body: JSON.stringify(payload)
       })
     } catch (_) {}
   }
@@ -858,7 +865,7 @@ export default function MealPlanPage() {
                             onClick={async (e) => {
                               e.preventDefault()
                               setFeedbackSaving(prev => ({ ...prev, [key]: true }))
-                              await submitFeedback(activeDay, mealType, value, value === null ? 'skipped' : undefined)
+                              await submitFeedback(activeDay, mealType, value, value === null ? 'skipped' : null)
                               setFeedbackSaving(prev => ({ ...prev, [key]: false }))
                             }}
                             className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
