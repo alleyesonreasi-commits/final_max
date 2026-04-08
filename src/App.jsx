@@ -16,6 +16,7 @@ import ClinicalInsightsPage from './pages/ClinicalInsightsPage'
 import RecipesPage from './pages/RecipesPage'
 import FoodScannerPage from './pages/FoodScannerPage'
 import PantryScanPage from './pages/PantryScanPage'
+import LeftoverPage from './pages/LeftoverPage'
 
 function CatchAll() {
   const { user, loading } = useAuth()
@@ -58,6 +59,7 @@ export default function App() {
 
           <Route path="/scanner" element={<ProtectedRoute><><FoodScannerPage /><BottomNav /></></ProtectedRoute>} />
           <Route path="/pantry-scan" element={<ProtectedRoute><><PantryScanPage /><BottomNav /></></ProtectedRoute>} />
+          <Route path="/leftovers" element={<ProtectedRoute><><LeftoverPage /><BottomNav /></></ProtectedRoute>} />
 
           <Route path="/" element={<CatchAll />} />
           <Route path="*" element={<CatchAll />} />

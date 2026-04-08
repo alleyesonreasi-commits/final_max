@@ -7,7 +7,7 @@ import {
   Sparkles, ChevronRight, TrendingUp, AlertCircle, Leaf,
   Activity, Heart, Flame, Target, Calendar,
   Stethoscope, BarChart2, RefreshCw, Baby, GraduationCap,
-  Users, Shield, Zap, Clock, BookOpen
+  Users, Shield, Zap, Clock, BookOpen, Camera, Package
 } from 'lucide-react'
 
 const glass = 'bg-white/60 backdrop-blur-xl border border-white/70'
@@ -626,6 +626,21 @@ export default function Dashboard() {
               sub="12,771 Indian recipes"
               gradient="bg-gradient-to-br from-blue-500 to-indigo-700"
               onClick={() => navigate('/recipes')}
+            />
+            <ActionCard
+              Icon={Camera}
+              label="Scan Food"
+              sub="AI identifies & logs nutrition"
+              gradient="bg-gradient-to-br from-pink-500 to-rose-600"
+              onClick={() => navigate('/scanner')}
+              badge="AI"
+            />
+            <ActionCard
+              Icon={Package}
+              label="Leftovers"
+              sub="48h freshness tracker"
+              gradient="bg-gradient-to-br from-amber-400 to-orange-500"
+              onClick={() => navigate('/leftovers')}
             />
           </div>
         </div>

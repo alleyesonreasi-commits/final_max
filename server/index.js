@@ -586,11 +586,15 @@ app.get('/api/leftovers', async (req, res) => {
   try {
     const auth = await getServiceAuth(req)
     if (auth.error) return res.status(401).json({ error: auth.error })
-    const now = new Date().toISOString()
     const { data, error } = await auth.client.from('leftover_items').select('*')
-      .eq('family_id', auth.family.id).eq('used_up', false).gt('expires_at', now).order('expires_at', { ascending: true })
+      .eq('family_id', auth.family.id).order('created_at', { ascending: false }).limit(50)
     if (error) throw error
-    res.json({ leftovers: data || [] })
+    const mapped = (data || []).map(r => ({
+      ...r,
+      name: r.name || r.ingredient_name || '',
+      quantity: r.quantity || r.quantity_estimate || '',
+    }))
+    res.json({ leftovers: mapped })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -598,15 +602,18 @@ app.post('/api/leftovers', async (req, res) => {
   try {
     const auth = await getServiceAuth(req)
     if (auth.error) return res.status(401).json({ error: auth.error })
-    const { ingredient_name, quantity_estimate, expires_hours } = req.body
-    if (!ingredient_name) return res.status(400).json({ error: 'ingredient_name required' })
+    const { name, ingredient_name, quantity, quantity_estimate, notes, expires_hours } = req.body
+    const itemName = name || ingredient_name
+    if (!itemName) return res.status(400).json({ error: 'name required' })
     const expiresAt = new Date(Date.now() + (expires_hours || 48) * 3600 * 1000).toISOString()
-    const { data, error } = await auth.client.from('leftover_items').insert({
-      family_id: auth.family.id, ingredient_name, quantity_estimate: quantity_estimate || '',
-      expires_at: expiresAt
-    }).select().single()
+    const insertObj = { family_id: auth.family.id, expires_at: expiresAt }
+    insertObj.ingredient_name = itemName
+    insertObj.quantity_estimate = quantity || quantity_estimate || ''
+    if (notes !== undefined) insertObj.notes = notes
+    const { data, error } = await auth.client.from('leftover_items').insert(insertObj).select().single()
     if (error) throw error
-    res.json({ leftover: data })
+    const mapped = { ...data, name: data.name || data.ingredient_name || '', quantity: data.quantity || data.quantity_estimate || '' }
+    res.json({ leftover: mapped })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
