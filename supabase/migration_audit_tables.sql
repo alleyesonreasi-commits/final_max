@@ -36,11 +36,14 @@ CREATE TABLE IF NOT EXISTS leftover_items (
   family_id uuid NOT NULL,
   ingredient_name text NOT NULL,
   quantity_estimate text DEFAULT '',
+  notes text DEFAULT '',
   logged_at timestamptz DEFAULT now(),
   expires_at timestamptz NOT NULL,
   used_up boolean DEFAULT false,
   created_at timestamptz DEFAULT now()
 );
+-- If table already exists, add notes column
+ALTER TABLE leftover_items ADD COLUMN IF NOT EXISTS notes text DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_leftovers_family ON leftover_items(family_id, expires_at);
 
 -- Meal feedback table

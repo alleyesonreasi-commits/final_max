@@ -7,7 +7,7 @@ import {
   Sparkles, ChevronRight, TrendingUp, AlertCircle, Leaf,
   Activity, Heart, Flame, Target, Calendar,
   Stethoscope, BarChart2, RefreshCw, Baby, GraduationCap,
-  Users, Shield, Zap, Clock, BookOpen, Camera, Package
+  Users, Shield, Zap, Clock, BookOpen, Camera, Package, Scan
 } from 'lucide-react'
 
 const glass = 'bg-white/60 backdrop-blur-xl border border-white/70'
@@ -642,6 +642,21 @@ export default function Dashboard() {
               gradient="bg-gradient-to-br from-amber-400 to-orange-500"
               onClick={() => navigate('/leftovers')}
             />
+            <ActionCard
+              Icon={Scan}
+              label="Pantry Scan"
+              sub="AI detects ingredients"
+              gradient="bg-gradient-to-br from-cyan-500 to-blue-600"
+              onClick={() => navigate('/pantry-scan')}
+              badge="AI"
+            />
+            <ActionCard
+              Icon={Stethoscope}
+              label="Clinical Insights"
+              sub="Debt ledger & timelines"
+              gradient="bg-gradient-to-br from-red-500 to-rose-700"
+              onClick={() => navigate('/health')}
+            />
           </div>
         </div>
 
@@ -721,6 +736,41 @@ export default function Dashboard() {
             </div>
           </button>
         </div>
+        </div>
+
+        <div className={`fade-up fade-up-6 ${card} p-5`}>
+          <h2 className="text-base font-black text-slate-800 tracking-tight mb-3">Powered by AI</h2>
+          <div className="grid grid-cols-2 gap-2.5">
+            {[
+              { icon: '🧠', label: 'Gemini 2.5 Flash', desc: 'Recipe generation & nutrition chat' },
+              { icon: '🗣️', label: 'Sarvam AI', desc: '10 Indian language voice I/O' },
+              { icon: '📊', label: 'ICMR Engine', desc: 'Clinical nutrition from 6 RDA tables' },
+              { icon: '🍽️', label: '12,771 Recipes', desc: 'Indian cuisine database with filters' },
+            ].map(t => (
+              <div key={t.label}
+                className="flex items-start gap-2.5 bg-gradient-to-br from-slate-50 to-white
+                  rounded-2xl p-3 border border-slate-100/80">
+                <span className="text-xl mt-0.5">{t.icon}</span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-700 tracking-tight leading-tight">{t.label}</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5 leading-tight">{t.desc}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="fade-up fade-up-6 grid grid-cols-3 gap-3">
+          {[
+            { value: '40%', label: 'Indian children face malnutrition', color: 'text-red-500' },
+            { value: '1 in 4', label: 'Adults have a diet-related condition', color: 'text-amber-500' },
+            { value: '₹0', label: 'Cost to families — free forever', color: 'text-emerald-600' },
+          ].map(s => (
+            <div key={s.label} className={`${card} p-4 text-center`}>
+              <p className={`text-lg font-black ${s.color} tracking-tight`}>{s.value}</p>
+              <p className="text-[10px] text-slate-400 mt-1 leading-tight font-semibold">{s.label}</p>
+            </div>
+          ))}
         </div>
 
         <div className="h-4"/>

@@ -610,7 +610,12 @@ app.post('/api/leftovers', async (req, res) => {
     insertObj.ingredient_name = itemName
     insertObj.quantity_estimate = quantity || quantity_estimate || ''
     if (notes !== undefined) insertObj.notes = notes
-    const { data, error } = await auth.client.from('leftover_items').insert(insertObj).select().single()
+    let { data, error } = await auth.client.from('leftover_items').insert(insertObj).select().single()
+    if (error && error.message && error.message.includes('notes')) {
+      delete insertObj.notes
+      const retry = await auth.client.from('leftover_items').insert(insertObj).select().single()
+      data = retry.data; error = retry.error
+    }
     if (error) throw error
     const mapped = { ...data, name: data.name || data.ingredient_name || '', quantity: data.quantity || data.quantity_estimate || '' }
     res.json({ leftover: mapped })
