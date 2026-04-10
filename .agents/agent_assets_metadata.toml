@@ -6,3 +6,9 @@ id = "60bCvyy7gyIokxnIHWwqK"
 uri = "file://audit_meal_gen.txt"
 type = "text"
 title = "NutriNext Complete Audit — 38 files, 560 KB, with ICMR Traceability"
+
+[[outputs]]
+id = "Gi-CoQYfSUvJtwph93LrQ"
+uri = "file://demo/BIC_2025_Demo_Script.txt"
+type = "text"
+title = "BIC 2025 Complete Demo Script"

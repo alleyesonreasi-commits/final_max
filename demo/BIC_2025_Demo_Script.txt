@@ -1,0 +1,644 @@
+================================================================================
+         BIC 2025 GRAND FINALE — NUTRINEXT / PARIVARSEHAT AI
+                    COMPLETE DEMO SCRIPT
+                    April 17–18, 2026
+================================================================================
+
+
+================================================================================
+PART A: PREDETERMINED INPUT DATA — FAMILY OF 4
+================================================================================
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 1: REGISTRATION
+────────────────────────────────────────────────────────────────────────────────
+
+  Full Name         :  Rajesh Sharma
+  Email             :  rajesh.sharma@demo.com
+  Password          :  Demo@2026
+  Confirm Password  :  Demo@2026
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 2: MODE SELECTION
+────────────────────────────────────────────────────────────────────────────────
+
+  Setup mode        :  Fill Form
+  (For live demo speed — mention the AI Chat option to judges)
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 3: WELCOME
+────────────────────────────────────────────────────────────────────────────────
+
+  Family member count :  4
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 4: HOUSEHOLD BASICS
+────────────────────────────────────────────────────────────────────────────────
+
+  State / Region                :  Maharashtra
+  App language                  :  Hindi
+  Household dietary baseline    :  Mixed
+  Meals per day                 :  3 Meals + Snacks
+  Cooking skill level           :  Intermediate
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 5: APPLIANCES
+────────────────────────────────────────────────────────────────────────────────
+
+  Kitchen appliances :  Gas Stove, Pressure Cooker, Mixer-Grinder, Microwave
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 6: MEMBER PROFILES
+────────────────────────────────────────────────────────────────────────────────
+
+
+--- MEMBER 1: RAJESH (Father, Diabetic + Hypertension) ---
+
+  Name                      :  Rajesh
+  Age                       :  48
+  Gender                    :  Male
+  Height (cm)               :  172
+  Weight (kg)               :  88
+  Activity level            :  Sedentary
+  Primary goal              :  Manage Condition
+  Goal pace                 :  (not shown — only for weight loss/gain)
+  Health conditions          :  Diabetes Type 2, Hypertension
+  Medications               :  Metformin 500mg with breakfast and dinner, Amlodipine 5mg at night
+  Dietary type              :  Occasional Non-Veg
+  Non-veg allowed days      :  Sat, Sun
+  Non-veg types             :  Chicken, Fish
+  Religious / cultural rules :  No Beef
+  Spice tolerance           :  Medium
+  Allergies                 :  Peanuts
+  Ingredient dislikes       :  Karela, Lauki
+  Fasting pattern           :  Weekly Fast
+  Fasting days              :  Thu
+  Ekadashi fasting          :  On
+  Festival fasting alerts   :  On
+  Tiffin needed             :  Office Tiffin
+
+
+--- MEMBER 2: SUNITA (Mother, Anaemic + Hypothyroid) ---
+
+  Name                      :  Sunita
+  Age                       :  44
+  Gender                    :  Female
+  Height (cm)               :  158
+  Weight (kg)               :  65
+  Activity level            :  Lightly Active
+  Primary goal              :  Maintain Weight
+  Health conditions          :  Anaemia, Hypothyroid
+  Medications               :  Levothyroxine 50mcg 30 min before breakfast, Iron supplement after lunch
+  Dietary type              :  Strictly Veg
+  Religious / cultural rules :  Sattvic (no onion/garlic)
+  Spice tolerance           :  Mild
+  Allergies                 :  Gluten
+  Ingredient dislikes       :  Capsicum
+  Fasting pattern           :  Weekly Fast
+  Fasting days              :  Mon
+  Ekadashi fasting          :  On
+  Festival fasting alerts   :  On
+  Tiffin needed             :  None
+
+
+--- MEMBER 3: ARJUN (Son, UNDERWEIGHT — Key Demo Member) ---
+
+  Name                      :  Arjun
+  Age                       :  16
+  Gender                    :  Male
+  Height (cm)               :  170
+  Weight (kg)               :  45  (BMI ~15.6 — Underweight)
+  Activity level            :  Very Active
+  Primary goal              :  Weight Gain
+  Goal pace                 :  Moderate (0.5 kg/week)
+  Health conditions          :  (none)
+  Medications               :  (empty)
+  Dietary type              :  Non-Veg
+  Religious / cultural rules :  No Beef
+  Spice tolerance           :  Spicy
+  Allergies                 :  (none)
+  Ingredient dislikes       :  Bhindi, Tinda
+  Fasting pattern           :  No Fasting
+  Ekadashi fasting          :  Off
+  Festival fasting alerts   :  On
+  Tiffin needed             :  School Tiffin
+
+
+--- MEMBER 4: ANANYA (Daughter, Child — Auto Goal) ---
+
+  Name                      :  Ananya
+  Age                       :  8
+  Gender                    :  Female
+  Height (cm)               :  126
+  Weight (kg)               :  24
+  Activity level            :  Moderately Active
+  Primary goal              :  (auto-locked: Healthy Growth)
+  Health conditions          :  (none)
+  Medications               :  (empty)
+  Dietary type              :  Eggetarian
+  Religious / cultural rules :  None
+  Spice tolerance           :  Mild
+  Allergies                 :  Dairy
+  Ingredient dislikes       :  Palak
+  Fasting pattern           :  No Fasting
+  Ekadashi fasting          :  Off
+  Festival fasting alerts   :  Off
+  Tiffin needed             :  School Tiffin
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 7: REVIEW & SAVE
+────────────────────────────────────────────────────────────────────────────────
+
+  (Read-only screen — just click "Create My Profile")
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 8: MONTHLY BUDGET
+────────────────────────────────────────────────────────────────────────────────
+
+  Monthly grocery budget :  12000
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 9: WEEKLY CONTEXT — FAMILY
+────────────────────────────────────────────────────────────────────────────────
+
+  Eating out this week          :  1-2 times
+  Weekday cooking time          :  20-40 min
+  Weekend cooking style         :  Elaborate
+  Special request               :  Extra protein for Arjun, keep Sunita's meals iron-rich
+  Weekly budget override        :  (leave blank — use calculated)
+
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 10: WEEKLY CONTEXT — PER MEMBER
+────────────────────────────────────────────────────────────────────────────────
+
+
+--- RAJESH (this week) ---
+
+  Goal this week            :  Manage Condition
+  Current weight            :  (skip — not weight loss/gain)
+  How feeling               :  Slightly high sugar readings this week
+  Medications               :  Metformin 500mg with breakfast and dinner, Amlodipine 5mg at night
+  Fasting days this week    :  Thursday
+  Ekadashi this week        :  Off
+  Festival fast             :  Off
+  Non-veg days this week    :  Saturday
+  Tiffin this week          :  On
+
+
+--- SUNITA (this week) ---
+
+  Goal this week            :  Maintain
+  How feeling               :  Feeling low energy, slightly dizzy
+  Medications               :  Levothyroxine 50mcg before breakfast, Iron after lunch
+  Fasting days this week    :  Monday
+  Ekadashi this week        :  On
+  Festival fast             :  Off
+  Tiffin this week          :  Off
+
+
+--- ARJUN (this week) ---
+
+  Goal this week            :  Weight Gain
+  Current weight            :  45
+  How feeling               :  Cricket practice started, very hungry
+  Medications               :  (empty)
+  Fasting days this week    :  (none)
+  Ekadashi this week        :  Off
+  Festival fast             :  Off
+  Non-veg days this week    :  Mon, Wed, Fri, Sat, Sun
+  Tiffin this week          :  On
+
+
+--- ANANYA (this week) ---
+
+  Goal this week            :  (auto: Healthy Growth)
+  How feeling               :  (empty)
+  Medications               :  (empty)
+  Fasting days this week    :  (none)
+  Ekadashi this week        :  Off
+  Festival fast             :  Off
+  Tiffin this week          :  On
+
+
+
+================================================================================
+PART B: COMPLETE DEMO SCRIPT — EVERY SECTION
+================================================================================
+
+Total time target: 8–10 minutes
+
+
+================================================================================
+ACT 1: THE HOOK (30 seconds)
+================================================================================
+
+SAY TO JUDGES:
+
+  "40% of Indian children are malnourished. 1 in 4 Indian adults has a
+  diet-related condition. And yet, every family cooks one meal at home —
+  expecting everyone to eat the same plate. NutriNext changes that.
+  One kitchen. One base recipe. Many personalized plates — clinically
+  tailored to every family member."
+
+
+================================================================================
+ACT 2: REGISTRATION + PROFILE (2 minutes)
+================================================================================
+
+SCREEN: /register
+
+  1. Enter the registration data (see Part A above).
+  2. Click "Create Account".
+
+SCREEN: /family-setup — Mode selection
+
+  3. POINT OUT both options to judges:
+
+     SAY: "Families can either fill the form manually or talk to our AI
+     assistant in any of 11 Indian languages — Hindi, Tamil, Bengali,
+     and more — using Sarvam AI voice."
+
+  4. For speed in the demo, click "Fill the Form".
+
+SCREEN: Step 1 — Welcome
+
+  5. Select 4 members.
+
+SCREEN: Step 2 — Household Basics
+
+  6. Fill in quickly (see Part A — Phase 4).
+
+SCREEN: Step 3 — Appliances
+
+  7. Tap: Gas Stove, Pressure Cooker, Mixer-Grinder, Microwave.
+
+SCREEN: Step 4 — Member 1 (Rajesh)
+
+  8. Fill in all fields (see Part A — Member 1).
+
+     SAY: "Rajesh is diabetic with hypertension. Notice how we capture his
+     medications and their timing — the AI will schedule meals around
+     Metformin absorption windows."
+
+SCREEN: Step 5 — Member 2 (Sunita)
+
+  9. Fill in all fields (see Part A — Member 2).
+
+     SAY: "Sunita is anaemic and on thyroid medication. The AI knows
+     Levothyroxine must be taken 30 minutes before breakfast on an empty
+     stomach — so her breakfast will be pushed later, and iron-rich foods
+     will be scheduled away from calcium."
+
+SCREEN: Step 6 — Member 3 (Arjun — the underweight one)
+
+  10. Fill in all fields (see Part A — Member 3).
+
+      SAY: "Arjun is underweight at BMI 15.6. The app calculates his daily
+      calorie target with a surplus for healthy weight gain — and generates
+      a school tiffin that's protein-dense and easy to carry."
+
+SCREEN: Step 7 — Member 4 (Ananya)
+
+  11. Fill in all fields (see Part A — Member 4).
+
+      SAY: "Notice the goal is auto-locked to 'Healthy Growth' for children —
+      we don't allow weight loss goals for kids. And because Ananya is
+      dairy-allergic, every paneer or curd recipe will be auto-substituted."
+
+SCREEN: Review & Save
+
+  12. Scroll through the summary. Click "Create My Profile".
+
+
+================================================================================
+ACT 3: BUDGET + WEEKLY CONTEXT + GENERATION (2 minutes)
+================================================================================
+
+SCREEN: /meal-plan — Budget setup
+
+  13. Enter 12000. Point out the auto-split:
+
+      SAY: "We auto-split: 4,800 rupees staples, 6,000 weekly perishables,
+      1,200 buffer for dry fruits. Every meal generated stays within this
+      budget."
+
+  14. Click "Confirm Budget & Continue".
+
+SCREEN: Weekly Context — Family
+
+  15. Fill in family context (see Part A — Phase 9).
+
+  16. Expand Rajesh and fill in his weekly context (see Part A — Phase 10).
+
+  17. Expand Arjun and fill in his weekly context (see Part A — Phase 10).
+
+  18. Click "Save & Generate My 7-Day Plan".
+
+SCREEN: Generating
+
+  19. NARRATE THE PROGRESS BAR WHILE IT RUNS:
+
+      SAY: "Watch the steps — Conflict Detection Engine runs first, then
+      Medication Absorption Windows, then ICMR calorie targets for each
+      member. Three Gemini API calls: staples, 21 personalized meals, and
+      a nutritional buffer. The entire clinical pipeline runs in about
+      60–90 seconds."
+
+
+================================================================================
+ACT 4: MEAL PLAN VIEW (1.5 minutes)
+================================================================================
+
+SCREEN: /meal-plan — view_plan
+
+  20. HARMONY SCORE BREAKDOWN:
+
+      SAY: "This is our Harmony Score — a deterministic scoring system.
+      100 points start. Deductions for unresolved conflicts, additions for
+      Sattvic compliance, fasting adaptation, medication timing. No black box."
+
+  21. CONFLICTS RESOLVED SECTION:
+
+      SAY: "These green checkmarks show what the AI resolved automatically —
+      Rajesh's peanut allergy removed from every recipe, Sunita's
+      onion/garlic restriction honored, Ananya's dairy replaced with
+      coconut alternatives."
+
+  22. Tap through Monday, Tuesday, Wednesday to show different days.
+
+  23. TAP A MEAL CARD (e.g., Monday Lunch) — point out:
+
+      SAY: "See: one base recipe, but look at the plates below. Rajesh gets
+      a reduced portion with no sugar. Arjun gets an extra 200g serving plus
+      a boiled egg. Sunita's version has no onion, and iron-rich spinach
+      added. Ananya gets coconut curd instead of dairy raita. This is
+      'One Base, Many Plates'."
+
+  24. MEAL FEEDBACK: Tap thumbs-up on one meal, thumbs-down on another,
+      skip on one.
+
+      SAY: "Families can rate every meal. This feedback loop teaches the
+      system their preferences for future weeks."
+
+
+================================================================================
+ACT 5: RECIPE DETAIL (1 minute)
+================================================================================
+
+SCREEN: /recipe (tap any meal)
+
+  25. Recipe page opens with:
+      - Step-by-step cooking instructions
+      - Ingredient list scaled for 4 members
+      - Per-member warning legend at the top
+
+  26. Point out the COLOR-CODED WARNINGS:
+
+      SAY: "Blue = 'Pull Before Serving' — remove peanuts before Rajesh's
+      plate. Red = Clinical Warning — medication timing. Amber = Modification
+      — reduce rice for diabetic. Green = Additive — add iron-rich ingredient
+      for Sunita."
+
+  27. Tap checkboxes on a few cooking steps to show the interactive checklist.
+
+
+================================================================================
+ACT 6: GROCERY LIST (30 seconds)
+================================================================================
+
+SCREEN: /grocery
+
+  28. Navigate via bottom nav to Grocery tab.
+
+      SAY: "The grocery list is auto-generated from the 21 meals. Items
+      grouped by category — vegetables, protein, dairy, herbs. Each item
+      shows quantity and estimated cost. The total stays within the weekly
+      budget."
+
+  29. Tap a few items to check them off.
+
+
+================================================================================
+ACT 7: AI CHAT + VOICE (1 minute)
+================================================================================
+
+SCREEN: /chat
+
+  30. Navigate to Chat via bottom nav.
+
+  31. TYPE A QUESTION:
+
+      Type: "Which foods help with Arjun's weight gain?"
+
+      Show the Gemini response — it will reference Arjun by name, know his
+      profile, and suggest calorie-dense Indian foods.
+
+  32. VOICE DEMO: Tap the mic button, SPEAK IN HINDI:
+
+      Say: "Sunita ke liye iron wale khaane batao"
+      (Tell me iron-rich foods for Sunita)
+
+      Show the voice overlay, the speech-to-text via Sarvam AI, and the
+      spoken response.
+
+      SAY: "This is Sarvam AI — India's own speech model. It supports 10
+      Indian languages for both voice input and voice output. The entire
+      conversation is context-aware — it knows every family member's profile,
+      conditions, and the current meal plan."
+
+
+================================================================================
+ACT 8: BROWSE RECIPES (30 seconds)
+================================================================================
+
+SCREEN: /recipes
+
+  33. Navigate to Browse Recipes (Quick Action on dashboard).
+
+  34. Show the search — type "paneer", see results from 12,771 recipes.
+
+  35. Filter by Veg and Lunch to narrow results.
+
+      SAY: "This is our curated database of 12,771 Indian recipes with diet
+      type, cuisine, course, and prep time metadata."
+
+
+================================================================================
+ACT 9: FOOD SCANNER + PANTRY SCAN (30 seconds)
+================================================================================
+
+SCREEN: /scanner
+
+  36. Navigate to Scan Food from dashboard.
+
+  37. Upload a photo of any Indian food (have one ready — like a plate of
+      dal rice).
+
+      SAY: "Gemini Vision analyzes the photo and returns estimated calories,
+      protein, carbs, fat. Families can log this to their nutrition journal."
+
+SCREEN: /pantry-scan
+
+  38. Navigate to Pantry Scan from dashboard.
+
+      SAY: "Same AI — but this time it identifies raw ingredients in your
+      fridge or pantry. Detected items can be added as leftovers for the
+      AI to use in next week's plan."
+
+
+================================================================================
+ACT 10: LEFTOVER TRACKER (30 seconds)
+================================================================================
+
+SCREEN: /leftovers
+
+  39. Navigate to Leftovers from dashboard.
+
+  40. Tap "+ Add Leftover":
+      - Name     :  Dal tadka
+      - Quantity :  2 bowls
+      - Notes    :  From last night
+
+  41. Show the 48-HOUR COUNTDOWN TIMER and the color-coded sections
+      (green/amber/red).
+
+      SAY: "Every leftover gets a 48-hour freshness window. When it drops
+      below 6 hours, it goes amber. Expired items go red. This reduces food
+      waste and feeds back into the meal plan."
+
+
+================================================================================
+ACT 11: CLINICAL INSIGHTS (30 seconds)
+================================================================================
+
+SCREEN: /health
+
+  42. Navigate to Clinical Insights from dashboard.
+
+  43. Show:
+      - BMI cards for each member (Arjun will show "Underweight" in blue)
+      - Conflict resolution summary
+      - Medication guardrails
+      - Weekly wellness trends (will say "2 weeks needed" on fresh account)
+
+      SAY: "This is the clinical dashboard. Rajesh is flagged Overweight.
+      Arjun is flagged Underweight. The system tracks nutritional debt and
+      harmony score trends over time."
+
+
+================================================================================
+ACT 12: PROFILE PAGE (15 seconds)
+================================================================================
+
+SCREEN: /profile
+
+  44. Navigate to Profile via bottom nav.
+
+  45. Show that all family and member data is editable, new members can be
+      added, and the app saves to Supabase in real-time.
+
+
+================================================================================
+ACT 13: DASHBOARD — TECH SHOWCASE (15 seconds)
+================================================================================
+
+SCREEN: /dashboard
+
+  46. Scroll down to the "Powered by AI" section:
+
+      SAY: "Under the hood — Gemini 2.5 Flash for recipe generation and
+      chat, Sarvam AI for 10-language voice I/O, our custom ICMR Engine
+      built from 6 government RDA tables, and a database of 12,771 Indian
+      recipes."
+
+  47. Point at the Impact Stats row:
+
+      SAY: "40% malnutrition rate. 1 in 4 adults affected. And we're making
+      this free forever for every Indian family."
+
+
+================================================================================
+ACT 14: CLOSING (15 seconds)
+================================================================================
+
+SAY:
+
+  "NutriNext isn't just a meal planner. It's a clinical nutrition engine
+  for Indian families — handling diabetes, anaemia, pregnancy, child growth,
+  fasting, medications, and budget constraints in one platform. One kitchen.
+  One recipe. Many personalized plates. Thank you."
+
+
+================================================================================
+PART C: WHY THIS DATASET IS DEMO-PERFECT
+================================================================================
+
+  - ARJUN (BMI 15.6) triggers the WEIGHT GAIN calorie surplus logic +
+    school tiffin generation.
+
+  - RAJESH triggers DIABETES T2 + HYPERTENSION conflict resolution +
+    medication timing (Metformin with meals, Amlodipine at night).
+
+  - SUNITA triggers ANAEMIA + HYPOTHYROID + Sattvic constraints +
+    Levothyroxine's "30 min before breakfast" guardrail + iron absorption
+    scheduling away from calcium.
+
+  - ANANYA triggers CHILD NUTRITION auto-goal lock + dairy allergy
+    (engine replaces paneer/curd with coconut alternatives).
+
+  - MIXED DIETARY TYPES across the family (Strictly Veg + Non-Veg +
+    Eggetarian + Occasional Non-Veg) stress-test the conflict engine.
+
+  - FASTING DAYS, EKADASHI, and TIFFIN requirements all show up in
+    the generated plan.
+
+  - BUDGET CONSTRAINT forces the AI to stay within weekly perishable
+    limits per meal.
+
+
+================================================================================
+PART D: PRE-DEMO CHECKLIST
+================================================================================
+
+  [ ] 1. Supabase migration is run
+        File: supabase/migration_audit_tables.sql
+        Execute in Supabase SQL Editor before demo.
+
+  [ ] 2. Internet connection is stable
+        Gemini + Sarvam AI need network access.
+
+  [ ] 3. Have a food photo ready
+        A photo of any Indian meal on your phone for the scanner demo.
+
+  [ ] 4. Test the mic
+        Sarvam voice needs microphone permission in the browser.
+
+  [ ] 5. Clear browser cache
+        Fresh session, no stale data.
+
+  [ ] 6. Pre-create a backup account
+        A second account with a completed plan already generated.
+        If live generation fails, switch to this account.
+
+  [ ] 7. Know your fallback
+        If generation takes >90 seconds, narrate the progress steps
+        and say "In the interest of time, let me switch to a pre-generated
+        plan" and log into the backup account.
+
+  [ ] 8. Rehearse the full flow at least twice
+        Time yourself — aim for 8-10 minutes total.
+
+
+================================================================================
+                         GOOD LUCK AT BIC 2025!
+================================================================================
