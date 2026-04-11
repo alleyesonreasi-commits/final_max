@@ -208,7 +208,6 @@ export default function MealPlanPage() {
       return
     }
     setError('')
-    const days        = getDaysInCurrentMonth()
     const staples     = Math.round(amt * 0.40)
     const perishables = Math.round(amt * 0.50)
     const buffer      = Math.round(amt * 0.10)
