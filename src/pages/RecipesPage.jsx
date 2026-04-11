@@ -1,377 +1,298 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
-import {
-  Search, X, ChefHat, Clock, ArrowLeft, SlidersHorizontal
-} from 'lucide-react'
-
-const PAGE_SIZE = 20
-
-const DIET_FILTERS = [
-  { label: 'All',        value: '' },
-  { label: 'Veg',        value: 'Vegetarian' },
-  { label: 'Non-Veg',   value: 'Non Vegetarian' },
-  { label: 'Vegan',     value: 'Vegan' },
-  { label: 'Jain',      value: 'Jain' },
-]
-
-const COURSE_FILTERS = [
-  { label: 'All',        value: '' },
-  { label: 'Breakfast',  value: 'Indian Breakfast' },
-  { label: 'Lunch',      value: 'Lunch' },
-  { label: 'Dinner',     value: 'Dinner' },
-  { label: 'Snack',      value: 'Snack' },
-  { label: 'Dessert',    value: 'Dessert' },
-  { label: 'Side Dish',  value: 'Side Dish' },
-]
-
-const DIET_COLOR = {
-  'Vegetarian':     'bg-emerald-50 text-emerald-700 border-emerald-100',
-  'Non Vegetarian': 'bg-rose-50 text-rose-700 border-rose-100',
-  'Vegan':          'bg-teal-50 text-teal-700 border-teal-100',
-  'Jain':           'bg-stone-50 text-stone-700 border-stone-100',
-}
-const dietColor = d => DIET_COLOR[d] || 'bg-slate-50 text-slate-600 border-slate-100'
+import { ArrowLeft, Clock, Loader2, ChefHat } from 'lucide-react'
 
 const glass = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
+
+const SLOT_META = {
+  breakfast: { label: 'Breakfast', time: '7-9 AM', color: 'bg-amber-50 text-amber-700 border-amber-100' },
+  snacks: { label: 'Snack', time: '4-5 PM', color: 'bg-sky-50 text-sky-700 border-sky-100' },
+  lunch: { label: 'Lunch', time: '12-2 PM', color: 'bg-emerald-50 text-emerald-700 border-emerald-100' },
+  dinner: { label: 'Dinner', time: '7-9 PM', color: 'bg-indigo-50 text-indigo-700 border-indigo-100' },
+}
+
+const GI_BADGE = {
+  low: { label: 'Low GI', cls: 'bg-green-50 text-green-700 border-green-100' },
+  medium: { label: 'Med GI', cls: 'bg-yellow-50 text-yellow-700 border-yellow-100' },
+  high: { label: 'High GI', cls: 'bg-red-50 text-red-700 border-red-100' },
+}
 
 function Bg() {
   return (
     <div className="fixed inset-0 -z-10 overflow-hidden"
-      style={{background:'linear-gradient(135deg,#f0fdf9 0%,#ecfdf5 40%,#e0f2fe 100%)'}}>
-      <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full opacity-25"
-        style={{background:'radial-gradient(circle,#6ee7b7,transparent 70%)',filter:'blur(60px)'}}/>
-      <div className="absolute top-1/2 -right-24 w-80 h-80 rounded-full opacity-20"
-        style={{background:'radial-gradient(circle,#a5f3fc,transparent 70%)',filter:'blur(50px)'}}/>
-    </div>
-  )
-}
-
-function RecipeCard({ recipe, onClick }) {
-  return (
-    <button
-      onClick={() => onClick(recipe)}
-      className={`${glass} p-4 text-left w-full hover:scale-[1.02] active:scale-[0.98]
-        transition-all duration-200 hover:shadow-[0_12px_40px_rgba(0,0,0,0.12)] flex flex-col gap-2`}>
-
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="font-bold text-slate-800 text-sm leading-snug line-clamp-2 flex-1">
-          {recipe.recipe_name}
-        </h3>
-        {recipe.diet && (
-          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${dietColor(recipe.diet)}`}>
-            {recipe.diet === 'Non Vegetarian' ? 'Non-Veg' : recipe.diet}
-          </span>
-        )}
-      </div>
-
-      {recipe.course && (
-        <p className="text-[11px] text-slate-400 font-medium">{recipe.course}</p>
-      )}
-
-      <div className="flex items-center gap-3 mt-auto">
-        {recipe.total_time_mins > 0 && (
-          <div className="flex items-center gap-1 text-[11px] text-slate-500">
-            <Clock size={11} strokeWidth={2}/>
-            <span>{recipe.total_time_mins} min</span>
-          </div>
-        )}
-        {recipe.cuisine && (
-          <div className="flex items-center gap-1 text-[11px] text-slate-500">
-            <ChefHat size={11} strokeWidth={2}/>
-            <span className="truncate max-w-[90px]">{recipe.cuisine}</span>
-          </div>
-        )}
-        <div className="ml-auto text-[10px] font-bold text-[#00C58A]">View →</div>
-      </div>
-    </button>
-  )
-}
-
-function SkeletonCard() {
-  return (
-    <div className={`${glass} p-4 flex flex-col gap-2 animate-pulse`}>
-      <div className="h-4 bg-slate-200 rounded-xl w-3/4"/>
-      <div className="h-3 bg-slate-100 rounded-xl w-1/2"/>
-      <div className="h-3 bg-slate-100 rounded-xl w-1/3 mt-1"/>
+      style={{ background: 'linear-gradient(135deg,#f0fdf9 0%,#fefce8 50%,#fff7ed 100%)' }}>
+      <div className="absolute -top-20 -left-20 w-80 h-80 rounded-full opacity-30"
+        style={{ background: 'radial-gradient(circle,#fde68a,transparent 70%)', filter: 'blur(60px)' }} />
+      <div className="absolute bottom-0 right-0 w-72 h-72 rounded-full opacity-20"
+        style={{ background: 'radial-gradient(circle,#6ee7b7,transparent 70%)', filter: 'blur(50px)' }} />
     </div>
   )
 }
 
 export default function RecipesPage() {
+  const { user } = useAuth()
   const navigate = useNavigate()
 
-  const [query,      setQuery]      = useState('')
-  const [diet,       setDiet]       = useState('')
-  const [course,     setCourse]     = useState('')
-  const [recipes,    setRecipes]    = useState([])
-  const [loading,    setLoading]    = useState(true)
-  const [loadingMore,setLoadingMore]= useState(false)
-  const [hasMore,    setHasMore]    = useState(true)
-  const [page,       setPage]       = useState(0)
-  const [total,      setTotal]      = useState(0)
-  const [showFilters,setShowFilters]= useState(false)
+  const [todayMeals, setTodayMeals] = useState([])
+  const [activeSlot, setActiveSlot] = useState(null)
+  const [recipeSteps, setRecipeSteps] = useState({})
+  const [loadingSteps, setLoadingSteps] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [family, setFamily] = useState(null)
+  const [planId, setPlanId] = useState(null)
+  const [dayIndex, setDayIndex] = useState(0)
 
-  const searchTimeout = useRef(null)
-  const isFirstMount  = useRef(true)
+  useEffect(() => {
+    if (user) loadTodayMeals()
+  }, [user])
 
-  const fetchRecipes = useCallback(async (newPage, newQuery, newDiet, newCourse, append) => {
-    if (newPage === 0) setLoading(true)
-    else setLoadingMore(true)
-
+  async function loadTodayMeals() {
+    setLoading(true)
+    setError('')
     try {
-      let q = supabase
-        .from('recepies')
-        .select('"RecipeName","Diet","Course","Cuisine","TotalTimeInMins"', { count: 'exact' })
-        .range(newPage * PAGE_SIZE, (newPage + 1) * PAGE_SIZE - 1)
-        .order('RecipeName', { ascending: true })
+      const { data: fams } = await supabase
+        .from('families').select('id')
+        .eq('user_id', user.id).limit(1)
+      if (!fams?.length) { setError('No family found. Set up your profile first.'); return }
+      setFamily(fams[0])
 
-      if (newQuery.trim()) {
-        q = q.ilike('RecipeName', `%${newQuery.trim()}%`)
-      }
-      if (newDiet) {
-        q = q.ilike('Diet', `%${newDiet}%`)
-      }
-      if (newCourse) {
-        q = q.ilike('Course', `%${newCourse}%`)
-      }
+      const { data: plans } = await supabase
+        .from('meal_plans').select('id, days')
+        .eq('family_id', fams[0].id)
+        .eq('generation_status', 'done')
+        .order('created_at', { ascending: false }).limit(1)
 
-      const { data, error, count } = await q
-      if (error) throw error
-
-      const rows = (data || []).map(r => ({
-        recipe_name: r.RecipeName,
-        diet: r.Diet,
-        course: r.Course,
-        cuisine: r.Cuisine,
-        total_time_mins: r.TotalTimeInMins,
-      }))
-      if (append) {
-        setRecipes(prev => [...prev, ...rows])
-      } else {
-        setRecipes(rows)
+      const plan = plans?.[0]
+      if (!plan?.days?.length) {
+        setError('No meal plan found. Generate your plan first.')
+        return
       }
-      setTotal(count || 0)
-      setHasMore(rows.length === PAGE_SIZE)
+      setPlanId(plan.id)
+
+      const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+      const todayName = DAY_NAMES[new Date().getDay()]
+      const todayDayIdx = plan.days.findIndex(d => d.dayName === todayName)
+      const actualIdx = todayDayIdx >= 0 ? todayDayIdx : 0
+      setDayIndex(actualIdx)
+      const todayDay = plan.days[actualIdx]
+
+      const meals = Object.entries(todayDay?.meals || {})
+        .filter(([, m]) => m?.recipeName)
+        .map(([slot, meal]) => ({ slot, ...meal, ...(SLOT_META[slot] || {}) }))
+        .sort((a, b) =>
+          Object.keys(SLOT_META).indexOf(a.slot) - Object.keys(SLOT_META).indexOf(b.slot)
+        )
+
+      setTodayMeals(meals)
+      if (meals.length > 0) setActiveSlot(meals[0].slot)
+
     } catch (err) {
-      console.error('[RecipesPage] fetch error:', err.message)
+      setError(err.message)
     } finally {
       setLoading(false)
-      setLoadingMore(false)
     }
-  }, [])
-
-  useEffect(() => {
-    fetchRecipes(0, '', '', '', false)
-  }, [fetchRecipes])
-
-  useEffect(() => {
-    if (isFirstMount.current) { isFirstMount.current = false; return }
-    clearTimeout(searchTimeout.current)
-    searchTimeout.current = setTimeout(() => {
-      setPage(0)
-      setHasMore(true)
-      fetchRecipes(0, query, diet, course, false)
-    }, 350)
-    return () => clearTimeout(searchTimeout.current)
-  }, [query, diet, course, fetchRecipes])
-
-  const loadMore = () => {
-    if (loadingMore || !hasMore) return
-    const nextPage = page + 1
-    setPage(nextPage)
-    fetchRecipes(nextPage, query, diet, course, true)
   }
 
-  const clearFilters = () => {
-    setQuery('')
-    setDiet('')
-    setCourse('')
-    setPage(0)
-    setHasMore(true)
+  async function loadSteps(meal) {
+    if (recipeSteps[meal.slot]) return
+    setLoadingSteps(meal.slot)
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/recipe-gen', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          recipeName: meal.recipeName,
+          familySize: 4,
+          mealPlanId: planId,
+          dayIndex,
+          slot: meal.slot,
+        }),
+      })
+      const detail = await res.json()
+      setRecipeSteps(prev => ({ ...prev, [meal.slot]: detail }))
+    } catch (err) {
+      console.error('Steps fetch failed:', err.message)
+    } finally {
+      setLoadingSteps(null)
+    }
   }
 
-  const hasActiveFilters = query || diet || course
+  const activeMeal = todayMeals.find(m => m.slot === activeSlot)
+  const gi = activeMeal?.icmrGI ? GI_BADGE[activeMeal.icmrGI] || GI_BADGE.medium : null
 
-  const openRecipe = recipe => {
-    navigate('/recipe', {
-      state: {
-        mealName: recipe.recipe_name,
-        dayName:    '',
-        mealType:   recipe.course || '',
-        memberPlates: {},
-        backPath:   '/recipes',
-      }
-    })
-  }
+  const todayStr = new Date().toLocaleDateString('en-IN', {
+    weekday: 'long', day: 'numeric', month: 'long',
+  })
 
   return (
-    <div className="min-h-screen pb-24"><Bg/>
+    <div className="min-h-screen pb-24">
+      <Bg />
 
-      <header className="sticky top-0 z-20 bg-white/85 backdrop-blur-md border-b border-slate-100">
-        <div className="max-w-2xl mx-auto px-4 py-3">
-          <div className="flex items-center gap-3 mb-3">
-            <button onClick={() => navigate('/dashboard')}
-              className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center hover:bg-slate-200 transition shrink-0">
-              <ArrowLeft size={18} className="text-slate-600"/>
-            </button>
-            <div className="flex-1">
-              <p className="text-[10px] text-[#00956A] font-black uppercase tracking-widest">NutriNext</p>
-              <p className="text-sm font-black text-slate-800 leading-tight">
-                Recipe Library
-                {total > 0 && <span className="font-normal text-slate-400 ml-1.5 text-xs">{total.toLocaleString('en-IN')} recipes</span>}
-              </p>
-            </div>
-            <button
-              onClick={() => setShowFilters(f => !f)}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition shrink-0 ${
-                showFilters || hasActiveFilters
-                  ? 'bg-[#00C58A] text-white'
-                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-              }`}>
-              <SlidersHorizontal size={16}/>
-            </button>
+      <div className="max-w-lg mx-auto px-4 pt-6">
+        <div className="flex items-center gap-3 mb-6">
+          <button onClick={() => navigate(-1)}
+            className="w-10 h-10 rounded-full bg-white/70 backdrop-blur flex items-center justify-center
+                       border border-white/50 shadow-sm hover:bg-white transition-all">
+            <ArrowLeft size={18} strokeWidth={2.5} className="text-slate-600" />
+          </button>
+          <div>
+            <h1 className="font-black text-slate-800 text-xl">Cook Today</h1>
+            <p className="text-xs text-slate-400">{todayStr}</p>
           </div>
-
-          <div className="relative">
-            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"/>
-            <input
-              type="text"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Search dal, biryani, upma..."
-              className="w-full pl-9 pr-10 py-2.5 rounded-2xl border border-white/50 bg-white/80 text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"
-            />
-            {query && (
-              <button onClick={() => setQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                <X size={15}/>
-              </button>
-            )}
-          </div>
-
-          {showFilters && (
-            <div className="mt-3 space-y-2.5">
-              <div>
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Diet</p>
-                <div className="flex gap-2 flex-wrap">
-                  {DIET_FILTERS.map(f => (
-                    <button key={f.value}
-                      onClick={() => setDiet(diet === f.value ? '' : f.value)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                        diet === f.value
-                          ? 'bg-[#00C58A] text-white border-[#00C58A]'
-                          : 'bg-white/70 text-slate-600 border-white/50 hover:border-[#00C58A]/40'
-                      }`}>
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Course</p>
-                <div className="flex gap-2 flex-wrap">
-                  {COURSE_FILTERS.map(f => (
-                    <button key={f.value}
-                      onClick={() => setCourse(course === f.value ? '' : f.value)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                        course === f.value
-                          ? 'bg-[#00C58A] text-white border-[#00C58A]'
-                          : 'bg-white/70 text-slate-600 border-white/50 hover:border-[#00C58A]/40'
-                      }`}>
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {hasActiveFilters && (
-                <button onClick={clearFilters}
-                  className="text-xs text-slate-400 hover:text-slate-600 underline">
-                  Clear all filters
-                </button>
-              )}
-            </div>
-          )}
         </div>
-      </header>
 
-      <div className="max-w-2xl mx-auto px-4 pt-5">
-
-        {hasActiveFilters && !showFilters && (
-          <div className="flex gap-2 flex-wrap mb-4">
-            {query && (
-              <div className="flex items-center gap-1.5 px-3 py-1 bg-[#00C58A]/10 text-[#00956A] rounded-full text-xs font-semibold">
-                "{query}"
-                <button onClick={() => setQuery('')}><X size={11}/></button>
-              </div>
-            )}
-            {diet && (
-              <div className="flex items-center gap-1.5 px-3 py-1 bg-[#00C58A]/10 text-[#00956A] rounded-full text-xs font-semibold">
-                {diet}
-                <button onClick={() => setDiet('')}><X size={11}/></button>
-              </div>
-            )}
-            {course && (
-              <div className="flex items-center gap-1.5 px-3 py-1 bg-[#00C58A]/10 text-[#00956A] rounded-full text-xs font-semibold">
-                {course}
-                <button onClick={() => setCourse('')}><X size={11}/></button>
-              </div>
-            )}
+        {loading && (
+          <div className="flex flex-col items-center gap-3 py-20 text-slate-400">
+            <Loader2 size={32} className="animate-spin" />
+            <p className="text-sm">Loading today's cooking guide...</p>
           </div>
         )}
 
-        {!loading && (
-          <p className="text-xs text-slate-400 font-medium mb-3">
-            {total > 0
-              ? `${total.toLocaleString('en-IN')} results ${hasActiveFilters ? 'for your filters' : ''}`
-              : 'No recipes found — try a different search'}
-          </p>
-        )}
-
-        {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i}/>)}
-          </div>
-        ) : recipes.length === 0 ? (
-          <div className={`${glass} p-10 text-center`}>
-            <ChefHat size={36} className="text-slate-200 mx-auto mb-3" strokeWidth={1.5}/>
-            <p className="text-slate-600 font-bold text-sm">No recipes found</p>
-            <p className="text-slate-400 text-xs mt-1">Try a different search or clear your filters</p>
-            <button onClick={clearFilters}
-              className="mt-4 text-[#00956A] font-bold text-sm hover:text-[#00C58A] transition">
-              Clear filters
+        {error && (
+          <div className={`${glass} p-5 text-center`}>
+            <ChefHat size={40} className="mx-auto text-slate-300 mb-3" />
+            <p className="text-slate-500 text-sm">{error}</p>
+            <button onClick={() => navigate('/meal-plan')}
+              className="mt-4 px-5 py-2 rounded-xl bg-emerald-500 text-white font-bold text-sm">
+              Generate Meal Plan
             </button>
           </div>
-        ) : (
+        )}
+
+        {!loading && !error && todayMeals.length > 0 && (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {recipes.map((r, i) => (
-                <RecipeCard key={`${r.recipe_name}-${i}`} recipe={r} onClick={openRecipe}/>
+            <div className="flex gap-2 mb-4 overflow-x-auto pb-1">
+              {todayMeals.map(m => (
+                <button
+                  key={m.slot}
+                  onClick={() => { setActiveSlot(m.slot) }}
+                  className={`shrink-0 px-4 py-2 rounded-full text-sm font-bold border transition-all
+                    ${activeSlot === m.slot
+                      ? 'bg-emerald-500 text-white border-emerald-500 shadow-md'
+                      : 'bg-white/70 text-slate-600 border-slate-100'}`}>
+                  {m.label}
+                  {m._recalibrated && <span className="ml-1 text-[10px]">🔄</span>}
+                </button>
               ))}
             </div>
 
-            {hasMore && (
-              <div className="mt-6 text-center">
-                <button
-                  onClick={loadMore}
-                  disabled={loadingMore}
-                  className="px-8 py-3 rounded-2xl text-sm font-bold text-white transition-all disabled:opacity-60"
-                  style={{background:'linear-gradient(135deg,#00C58A,#00956A)'}}>
-                  {loadingMore
-                    ? <span className="flex items-center gap-2">
-                        <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin inline-block"/>
-                        Loading...
-                      </span>
-                    : `Load More (${Math.min(PAGE_SIZE, total - recipes.length)} more)`
-                  }
-                </button>
-              </div>
-            )}
+            {activeMeal && (
+              <div className={`${glass} p-5 space-y-4`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="font-black text-slate-800 text-lg leading-tight">
+                      {activeMeal.recipeName}
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      <Clock size={11} className="inline mr-1" />
+                      {activeMeal.time}
+                      {activeMeal.prepTimeMin > 0 && ` · ${activeMeal.prepTimeMin} min prep`}
+                    </p>
+                  </div>
+                  {gi && (
+                    <span className={`text-[10px] font-bold px-2 py-1 rounded-full border shrink-0 ${gi.cls}`}>
+                      {gi.label}
+                    </span>
+                  )}
+                </div>
 
-            {!hasMore && recipes.length > 0 && (
-              <p className="text-center text-xs text-slate-400 mt-6 pb-2">
-                All {total.toLocaleString('en-IN')} recipes shown
-              </p>
+                {(activeMeal.protein || activeMeal.carbs || activeMeal.fat) && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { label: 'Protein', val: activeMeal.protein, unit: 'g', color: 'text-blue-600' },
+                      { label: 'Carbs', val: activeMeal.carbs, unit: 'g', color: 'text-amber-600' },
+                      { label: 'Fat', val: activeMeal.fat, unit: 'g', color: 'text-rose-500' },
+                    ].map(macro => (
+                      <div key={macro.label}
+                        className="bg-white/50 rounded-xl p-2 text-center border border-white/50">
+                        <div className={`font-black text-lg ${macro.color}`}>
+                          {macro.val}{macro.unit}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-medium">{macro.label}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {activeMeal.totalKcal && (
+                  <div className="text-center text-sm font-bold text-slate-600">
+                    ~{activeMeal.totalKcal} kcal
+                  </div>
+                )}
+
+                {activeMeal._recalibrated && (
+                  <div className="bg-blue-50 border border-blue-100 rounded-xl px-3 py-2 text-xs text-blue-600">
+                    This meal was adjusted today to meet your daily calorie goal.
+                  </div>
+                )}
+
+                {!recipeSteps[activeSlot] && (
+                  <button
+                    onClick={() => loadSteps(activeMeal)}
+                    disabled={loadingSteps === activeSlot}
+                    className="w-full py-3 rounded-xl bg-emerald-500 text-white font-bold text-sm
+                               hover:bg-emerald-600 active:scale-95 transition-all
+                               disabled:opacity-60 flex items-center justify-center gap-2">
+                    {loadingSteps === activeSlot ? (
+                      <><Loader2 size={16} className="animate-spin" /> Generating steps...</>
+                    ) : (
+                      'Get Cooking Steps'
+                    )}
+                  </button>
+                )}
+
+                {recipeSteps[activeSlot] && (
+                  <div className="space-y-3">
+                    <h3 className="font-bold text-slate-700 text-sm">Step-by-step</h3>
+
+                    {recipeSteps[activeSlot].ingredients && (
+                      <div className="bg-white/50 rounded-xl p-3 border border-white/50">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">Ingredients</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(recipeSteps[activeSlot].ingredients || []).map((ing, i) => (
+                            <span key={i} className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-full text-xs font-medium">
+                              {typeof ing === 'string' ? ing : ing.text || ing}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {(recipeSteps[activeSlot].steps || recipeSteps[activeSlot].instructions || []).map((step, i) => {
+                      const stepText = typeof step === 'string' ? step : (step.text || step.title || '')
+                      const warnings = step.warnings || step.memberWarnings || []
+                      return (
+                        <div key={i}>
+                          <div className="flex gap-3">
+                            <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700
+                                             text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
+                              {i + 1}
+                            </span>
+                            <p className="text-sm text-slate-600 leading-relaxed">{stepText}</p>
+                          </div>
+                          {warnings.length > 0 && (
+                            <div className="ml-9 mt-1 space-y-1">
+                              {warnings.map((w, j) => (
+                                <div key={j} className="text-xs bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 text-amber-700">
+                                  {w.text || w}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             )}
           </>
         )}

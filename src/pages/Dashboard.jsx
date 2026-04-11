@@ -7,7 +7,8 @@ import {
   Sparkles, ChevronRight, TrendingUp, AlertCircle, Leaf,
   Activity, Heart, Flame, Target, Calendar,
   Stethoscope, BarChart2, RefreshCw, Baby, GraduationCap,
-  Users, Shield, Zap, Clock, BookOpen, Camera, Package, Scan
+  Users, Shield, Zap, Clock, BookOpen, Camera, Package, Scan,
+  Share2, Loader2
 } from 'lucide-react'
 
 const glass = 'bg-white/60 backdrop-blur-xl border border-white/70'
@@ -346,6 +347,9 @@ export default function Dashboard() {
   const [members,    setMembers]    = useState([])
   const [latestPlan, setLatestPlan] = useState(null)
   const [error,      setError]      = useState('')
+  const [fastingToday, setFastingToday] = useState(null)
+  const [weeklyReport, setWeeklyReport] = useState(null)
+  const [reportLoading, setReportLoading] = useState(false)
 
   useEffect(() => { if (user) loadData() }, [user])
 
@@ -376,6 +380,14 @@ export default function Dashboard() {
         if (plans && plans.length > 0) setLatestPlan(plans[0])
       } catch (_) {}
 
+      try {
+        const fRes = await fetch(`/api/analytics/fasting-today?region=${encodeURIComponent(fam.state_region || '')}`)
+        if (fRes.ok) {
+          const fData = await fRes.json()
+          if (fData.fasting) setFastingToday(fData.fasting)
+        }
+      } catch (_) {}
+
     } catch (err) {
       setError(err.message || 'Failed to load data.')
     } finally {
@@ -387,6 +399,50 @@ export default function Dashboard() {
   const harmonyScore = latestPlan?.harmony_score ?? 0
   const userName     = user?.user_metadata?.name || user?.email?.split('@')[0] || 'Friend'
   const familyLabel  = family?.name || (family?.state_region ? `${family.state_region} Family` : 'My Family')
+
+  async function generateWeeklyReport() {
+    if (!family || reportLoading) return
+    setReportLoading(true)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/analytics/weekly-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ familyId: family.id }),
+      })
+      if (!res.ok) throw new Error((await res.json()).error || 'Failed')
+      setWeeklyReport(await res.json())
+    } catch (err) {
+      console.error('[WeeklyReport]', err.message)
+    } finally {
+      setReportLoading(false)
+    }
+  }
+
+  function shareOnWhatsApp() {
+    if (!weeklyReport) return
+    const text = [
+      `*NutriNext Weekly Report Card*`,
+      `Grade: ${weeklyReport.grade}`,
+      `${weeklyReport.gradeNote}`,
+      ``,
+      `Wins:`,
+      ...(weeklyReport.wins || []).map(w => `  ${w}`),
+      ``,
+      `To Improve:`,
+      ...(weeklyReport.improvements || []).map(i => `  ${i}`),
+      weeklyReport.conditionNote ? `\n${weeklyReport.conditionNote}` : '',
+      weeklyReport.motivationalNote ? `\n${weeklyReport.motivationalNote}` : '',
+      ``,
+      `Harmony Score: ${weeklyReport.stats?.harmonyScore || 0}/100`,
+      `Adherence: ${weeklyReport.stats?.adherencePercent || 0}%`,
+      ``,
+      `Powered by NutriNext / ParivarSehat AI`,
+    ].filter(Boolean).join('\n')
+
+    const url = `https://wa.me/?text=${encodeURIComponent(text)}`
+    window.open(url, '_blank')
+  }
 
   if (loading) return (
     <div className="min-h-screen bg-gradient-to-br from-slate-100 via-emerald-50 to-teal-50 p-4 pb-36 lg:pl-24 xl:pl-60">
@@ -478,6 +534,27 @@ export default function Dashboard() {
           </h2>
           <p className="text-xs text-slate-400 mt-2 font-semibold tracking-wide">{todayStr()}</p>
         </div>
+
+        {fastingToday && (
+          <div className="fade-up fade-up-1 bg-gradient-to-r from-amber-50 to-orange-50
+            border border-amber-200 rounded-[20px] p-4 flex items-center gap-3
+            shadow-[0_4px_16px_rgba(251,191,36,0.15)]">
+            <div className="w-10 h-10 rounded-2xl bg-amber-100 flex items-center justify-center shrink-0">
+              <Calendar size={18} className="text-amber-600" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-black text-amber-700 uppercase tracking-wide">Fasting Day</p>
+              <p className="text-sm font-bold text-slate-800 leading-tight mt-0.5">{fastingToday.name}</p>
+              <p className="text-[11px] text-amber-600 mt-0.5">
+                {fastingToday.permittedFoods === 'saatvik'
+                  ? 'Saatvik food only — no onion, garlic, non-veg'
+                  : fastingToday.permittedFoods === 'fruits_dairy'
+                    ? 'Fruits & dairy only'
+                    : 'Follow traditional fasting guidelines'}
+              </p>
+            </div>
+          </div>
+        )}
 
         <div className="fade-up fade-up-1 grid grid-cols-2 md:grid-cols-4 gap-3">
           <StatPill
@@ -622,8 +699,8 @@ export default function Dashboard() {
             />
             <ActionCard
               Icon={BookOpen}
-              label="Browse Recipes"
-              sub="12,771 Indian recipes"
+              label="Cook Today"
+              sub="Today's meal cooking guide"
               gradient="bg-gradient-to-br from-blue-500 to-indigo-700"
               onClick={() => navigate('/recipes')}
             />
@@ -737,6 +814,100 @@ export default function Dashboard() {
           </button>
         </div>
         </div>
+
+        {hasPlan && (
+          <div className={`fade-up fade-up-5 ${card} p-5`}>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-black text-slate-800 tracking-tight">Weekly Report Card</h2>
+              {weeklyReport && (
+                <button onClick={shareOnWhatsApp}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold
+                    bg-green-500 text-white hover:bg-green-600 transition-colors">
+                  <Share2 size={12} /> WhatsApp
+                </button>
+              )}
+            </div>
+
+            {!weeklyReport && !reportLoading && (
+              <div className="text-center py-4">
+                <p className="text-sm text-slate-500 mb-3">Get an AI-generated summary of your family's nutrition this week</p>
+                <button onClick={generateWeeklyReport}
+                  className="px-6 py-2.5 rounded-2xl text-sm font-bold text-white
+                    hover:opacity-90 transition-opacity"
+                  style={{ background: 'linear-gradient(135deg, #00C58A, #0891b2)' }}>
+                  Generate Report
+                </button>
+              </div>
+            )}
+
+            {reportLoading && (
+              <div className="flex items-center justify-center gap-2 py-6 text-slate-400">
+                <Loader2 size={20} className="animate-spin" />
+                <span className="text-sm">Analyzing your week...</span>
+              </div>
+            )}
+
+            {weeklyReport && (
+              <div className="space-y-3">
+                <div className="flex items-center gap-3">
+                  <span className="text-3xl font-black"
+                    style={{
+                      background: weeklyReport.grade?.startsWith('A') ? 'linear-gradient(135deg,#00C58A,#059669)'
+                        : weeklyReport.grade?.startsWith('B') ? 'linear-gradient(135deg,#3B82F6,#2563EB)'
+                        : 'linear-gradient(135deg,#F59E0B,#D97706)',
+                      WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
+                    }}>
+                    {weeklyReport.grade}
+                  </span>
+                  <p className="text-sm text-slate-600 font-medium leading-snug">{weeklyReport.gradeNote}</p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { label: 'Adherence', val: `${weeklyReport.stats?.adherencePercent || 0}%` },
+                    { label: 'Avg Protein', val: `${weeklyReport.stats?.avgDailyProtein || 0}g` },
+                    { label: 'Harmony', val: `${weeklyReport.stats?.harmonyScore || 0}/100` },
+                  ].map(s => (
+                    <div key={s.label} className="text-center bg-slate-50/80 rounded-xl py-2 border border-slate-100">
+                      <p className="text-sm font-black text-slate-700">{s.val}</p>
+                      <p className="text-[9px] text-slate-400 font-semibold uppercase">{s.label}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {weeklyReport.wins?.length > 0 && (
+                  <div>
+                    <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider mb-1">Wins</p>
+                    {weeklyReport.wins.map((w, i) => (
+                      <p key={i} className="text-xs text-slate-600 leading-relaxed">+ {w}</p>
+                    ))}
+                  </div>
+                )}
+
+                {weeklyReport.improvements?.length > 0 && (
+                  <div>
+                    <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider mb-1">To Improve</p>
+                    {weeklyReport.improvements.map((w, i) => (
+                      <p key={i} className="text-xs text-slate-600 leading-relaxed">- {w}</p>
+                    ))}
+                  </div>
+                )}
+
+                {weeklyReport.conditionNote && (
+                  <p className="text-xs text-blue-600 bg-blue-50 rounded-xl px-3 py-2 border border-blue-100">
+                    {weeklyReport.conditionNote}
+                  </p>
+                )}
+
+                {weeklyReport.motivationalNote && (
+                  <p className="text-xs text-emerald-600 font-medium text-center mt-1">
+                    {weeklyReport.motivationalNote}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className={`fade-up fade-up-6 ${card} p-5`}>
           <h2 className="text-base font-black text-slate-800 tracking-tight mb-3">Powered by AI</h2>

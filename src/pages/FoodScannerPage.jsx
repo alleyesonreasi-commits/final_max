@@ -20,10 +20,12 @@ export default function FoodScannerPage() {
   const [image, setImage] = useState(null)
   const [preview, setPreview] = useState(null)
   const [result, setResult] = useState(null)
+  const [fridgeResult, setFridgeResult] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [logMsg, setLogMsg] = useState('')
   const [quantities, setQuantities] = useState({})
+  const [mode, setMode] = useState('food')
   const fileRef = useRef()
   const navigate = useNavigate()
 
@@ -36,7 +38,7 @@ export default function FoodScannerPage() {
   function handleFile(e) {
     const file = e.target.files[0]
     if (!file) return
-    setResult(null); setError(''); setLogMsg(''); setQuantities({})
+    setResult(null); setFridgeResult(null); setError(''); setLogMsg(''); setQuantities({})
     const reader = new FileReader()
     reader.onload = ev => {
       setPreview(ev.target.result)
@@ -46,7 +48,7 @@ export default function FoodScannerPage() {
     reader.readAsDataURL(file)
   }
 
-  async function scan() {
+  async function scanFood() {
     if (!image) return
     setLoading(true); setError(''); setQuantities({})
     try {
@@ -58,6 +60,36 @@ export default function FoodScannerPage() {
       })
       if (!res.ok) throw new Error((await res.json()).error || 'Scan failed')
       setResult(await res.json())
+      setFridgeResult(null)
+    } catch (err) { setError(err.message) }
+    setLoading(false)
+  }
+
+  async function scanFridge() {
+    if (!image) return
+    setLoading(true); setError('')
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const { data: { user } } = await supabase.auth.getUser()
+      const { data: familyData } = await supabase
+        .from('families').select('id').eq('user_id', user.id).single()
+
+      const res = await fetch('/api/recipe-gen/from-fridge-scan', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          imageBase64: image.base64,
+          mimeType: image.mimeType,
+          familyId: familyData.id,
+        }),
+      })
+
+      if (!res.ok) throw new Error((await res.json()).error || 'Scan failed')
+      setFridgeResult(await res.json())
+      setResult(null)
     } catch (err) { setError(err.message) }
     setLoading(false)
   }
@@ -101,8 +133,29 @@ export default function FoodScannerPage() {
           </button>
           <div>
             <h1 className="text-xl font-black text-slate-800">Food Scanner</h1>
-            <p className="text-xs text-slate-400">Photograph your meal — AI estimates nutrition</p>
+            <p className="text-xs text-slate-400">Scan your meal or fridge for AI insights</p>
           </div>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            onClick={() => setMode('food')}
+            className={`flex-1 py-2.5 rounded-2xl text-sm font-bold border transition-all ${
+              mode === 'food'
+                ? 'bg-[#00C58A] text-white border-[#00C58A]'
+                : 'bg-white/60 text-slate-600 border-white/50'
+            }`}>
+            Meal Scan
+          </button>
+          <button
+            onClick={() => setMode('fridge')}
+            className={`flex-1 py-2.5 rounded-2xl text-sm font-bold border transition-all ${
+              mode === 'fridge'
+                ? 'bg-[#00C58A] text-white border-[#00C58A]'
+                : 'bg-white/60 text-slate-600 border-white/50'
+            }`}>
+            Fridge Scan
+          </button>
         </div>
 
         <div className={`${glass} p-6 text-center`}>
@@ -112,7 +165,11 @@ export default function FoodScannerPage() {
             <div onClick={() => fileRef.current.click()}
               className="border-2 border-dashed border-slate-200 rounded-2xl py-16 cursor-pointer hover:border-[#00C58A]/40 transition-colors">
               <Camera size={40} className="mx-auto mb-3 text-slate-300"/>
-              <p className="text-slate-500 text-sm font-medium">Tap to upload or take a photo of your food</p>
+              <p className="text-slate-500 text-sm font-medium">
+                {mode === 'food'
+                  ? 'Tap to upload or take a photo of your food'
+                  : 'Tap to photograph your fridge or pantry'}
+              </p>
               <p className="text-slate-400 text-xs mt-1">Supports camera capture on mobile</p>
             </div>
           )}
@@ -123,9 +180,9 @@ export default function FoodScannerPage() {
               <Camera size={16}/> {preview ? 'Change Photo' : 'Choose Photo'}
             </button>
             {image && (
-              <button onClick={scan} disabled={loading}
+              <button onClick={mode === 'food' ? scanFood : scanFridge} disabled={loading}
                 className="flex-1 py-3 rounded-2xl bg-gradient-to-br from-[#00C58A] to-[#00A572] text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-60">
-                {loading ? <><Loader2 size={16} className="animate-spin"/> Scanning...</> : <><Scan size={16}/> Scan Food</>}
+                {loading ? <><Loader2 size={16} className="animate-spin"/> Scanning...</> : <><Scan size={16}/> {mode === 'food' ? 'Scan Food' : 'Scan Fridge'}</>}
               </button>
             )}
           </div>
@@ -140,6 +197,77 @@ export default function FoodScannerPage() {
         {logMsg && (
           <div className="bg-green-50 border border-green-200 rounded-2xl p-3 text-center">
             <p className="text-green-700 text-sm font-bold">{logMsg}</p>
+          </div>
+        )}
+
+        {fridgeResult && (
+          <div className="space-y-4">
+            <div className={`${glass} p-4`}>
+              <h3 className="font-bold text-slate-700 mb-2">Found in your fridge</h3>
+              <div className="flex flex-wrap gap-2">
+                {(fridgeResult.detectedIngredients || []).map(ing => (
+                  <span key={ing}
+                    className="px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-100
+                               rounded-full text-sm font-medium">
+                    {ing}
+                  </span>
+                ))}
+              </div>
+              {fridgeResult.confidence && (
+                <p className="text-[10px] text-slate-400 mt-2">
+                  Confidence: <span className="font-bold capitalize">{fridgeResult.confidence}</span>
+                </p>
+              )}
+            </div>
+
+            <h3 className="font-bold text-slate-700">You can make</h3>
+
+            {(fridgeResult.suggestedRecipes || []).map(recipe => (
+              <div key={recipe.name} className={`${glass} p-4 space-y-2`}>
+                <div className="flex items-start justify-between">
+                  <h4 className="font-bold text-slate-800">{recipe.name}</h4>
+                  <span className="text-xs text-slate-400">~{recipe.kcalEstimate} kcal</span>
+                </div>
+                <p className="text-xs text-slate-500">{recipe.cookTimeMinutes} min · {recipe.servings} servings</p>
+
+                {recipe.suitableFor?.length > 0 && (
+                  <div className="flex gap-1.5 flex-wrap">
+                    {recipe.suitableFor.map(tag => (
+                      <span key={tag} className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-100 font-medium">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {recipe.missingIngredients?.length > 0 && (
+                  <p className="text-xs text-amber-600 bg-amber-50 rounded-lg px-2 py-1">
+                    Also need: {recipe.missingIngredients.join(', ')}
+                  </p>
+                )}
+
+                <details className="mt-2">
+                  <summary className="text-sm font-semibold text-emerald-600 cursor-pointer">
+                    View Steps
+                  </summary>
+                  <ol className="mt-2 space-y-1">
+                    {(recipe.steps || []).map((step, i) => (
+                      <li key={i} className="text-sm text-slate-600 flex gap-2">
+                        <span className="text-emerald-500 font-bold shrink-0">{i + 1}.</span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+
+                <button
+                  onClick={() => navigate('/recipe', { state: { mealName: recipe.name, memberPlates: {} } })}
+                  className="w-full mt-2 py-2 rounded-xl bg-emerald-500 text-white font-bold text-sm
+                             hover:bg-emerald-600 active:scale-95 transition-all">
+                  Cook This
+                </button>
+              </div>
+            ))}
           </div>
         )}
 

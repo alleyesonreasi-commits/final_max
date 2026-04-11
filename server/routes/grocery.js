@@ -147,19 +147,36 @@ router.get('/perishables', async (req, res) => {
       .limit(1)
       .maybeSingle();
 
-    // ── STEP 3: Extract all unique recipe names from the plan ───────────────
+    // ── STEP 3: Extract ACTUAL ingredients from plan JSON ───────────────────
     const days  = Array.isArray(plan.days) ? plan.days : [];
-    const meals = [];
+
+    const recipeIngredientIndex = {};
+    const recipeFrequency = {};
+
     for (const day of days) {
       const slots = day.meals || {};
       for (const slot of ['breakfast', 'lunch', 'dinner', 'snacks']) {
-        const m = slots[slot];
-        if (m?.recipeName && m.recipeName !== 'Eating Out') {
-          meals.push({ day: day.dayName || '', slot, name: m.recipeName });
+        const meal = slots[slot];
+        if (!meal?.recipeName || meal.recipeName === 'Eating Out') continue;
+
+        const name = meal.recipeName;
+        recipeFrequency[name] = (recipeFrequency[name] || 0) + 1;
+
+        const storedIngredients = meal.ingredients || meal.ingredientList || [];
+        if (storedIngredients.length > 0 && !recipeIngredientIndex[name]) {
+          recipeIngredientIndex[name] = storedIngredients;
         }
       }
     }
-    const uniqueRecipes = [...new Set(meals.map(m => m.name))];
+
+    const knownRecipes = Object.entries(recipeIngredientIndex);
+    const unknownRecipeNames = [...new Set(
+      days.flatMap(d => Object.values(d.meals || {}))
+        .filter(m => m?.recipeName && m.recipeName !== 'Eating Out' && !recipeIngredientIndex[m.recipeName])
+        .map(m => m.recipeName)
+    )];
+
+    console.log(`[Grocery] Known: ${knownRecipes.length} recipes with stored ingredients | AI fallback: ${unknownRecipeNames.length}`);
 
     // ── STEP 4: Budget context ───────────────────────────────────────────────
     const totalMonthly  = budget?.total_monthly_budget || 10000;
@@ -171,7 +188,7 @@ router.get('/perishables', async (req, res) => {
     const weeklyBudget   = plan.weekly_context?.weekly_budget_override
                            || Math.round((adj * 0.50) / 30 * 7);
 
-    // ── STEP 5: Gemini call ──────────────────────────────────────────────────
+    // ── STEP 5: Precision prompt with actual ingredients ─────────────────────
     const dietSummary = (members || [])
       .map(m => `${m.name}: ${(m.dietary_type||'mixed').replace(/_/g,' ')}`)
       .join(', ');
@@ -184,37 +201,47 @@ router.get('/perishables', async (req, res) => {
       (members || []).flatMap(m => m.health_conditions || []).filter(Boolean)
     )].join(', ') || 'none';
 
+    const knownSection = knownRecipes.length > 0
+      ? `CONFIRMED RECIPE INGREDIENTS (extracted directly from recipe data — treat as EXACT, do NOT substitute or add):\n` +
+        knownRecipes.map(([name, ings]) =>
+          `Recipe: "${name}" (appears ${recipeFrequency[name] || 1}x this week)\n  Ingredients: ${Array.isArray(ings) ? ings.join(', ') : ings}`
+        ).join('\n') + '\n'
+      : '';
+
+    const fallbackSection = unknownRecipeNames.length > 0
+      ? `\nADDITIONAL RECIPES (ingredients not yet stored — infer from authentic Indian recipes):\n` +
+        unknownRecipeNames.map((r, i) => `${i + 1}. ${r} (appears ${recipeFrequency[r] || 1}x)`).join('\n') + '\n'
+      : '';
+
     const prompt =
       `You are an expert Indian grocery planner for NutriNext.\n\n` +
-      `TASK: Generate a precise weekly fresh produce & perishables shopping list.\n\n` +
+      `TASK: Generate a weekly FRESH PRODUCE & PERISHABLES shopping list.\n\n` +
       `FAMILY: ${(members||[]).length} members\n` +
       `DIETARY TYPES: ${dietSummary}\n` +
-      `HEALTH CONDITIONS (all members combined): ${conditionList}\n` +
-      `ALLERGIES (must avoid): ${allergyList}\n` +
+      `HEALTH CONDITIONS: ${conditionList}\n` +
+      `ALLERGIES (STRICTLY AVOID): ${allergyList}\n` +
       `WEEKLY PERISHABLES BUDGET: ₹${weeklyBudget}\n\n` +
-      `THIS WEEK'S MEALS (${uniqueRecipes.length} unique recipes across 7 days):\n` +
-      uniqueRecipes.map((r, i) => `${i + 1}. ${r}`).join('\n') +
-      `\n\nINSTRUCTIONS:\n` +
-      `1. List ALL fresh vegetables, fruits, dairy, eggs, and fresh herbs needed to cook these meals.\n` +
-      `2. Combine duplicates — if spinach appears in 3 recipes, list it ONCE with total quantity needed.\n` +
-      `3. Estimate realistic Indian market quantities (e.g. "500g", "1 bunch", "1 dozen", "250ml").\n` +
-      `4. Estimate prices based on Indian market rates for this week.\n` +
-      `5. Total must NOT exceed ₹${weeklyBudget}.\n` +
-      `6. Do NOT include dry goods, spices, or cooking oil — those are in the staples list.\n` +
-      `7. Categorise each item: vegetables | fruits | dairy | protein | herbs\n` +
-      `8. For members with health conditions: flag items with a note where relevant\n` +
-      `   (e.g. "spinach — high iron, pair with lemon for anaemia member").\n\n` +
-      `RETURN ONLY valid JSON — no markdown, no explanation:\n` +
+      knownSection +
+      fallbackSection +
+      `\nINSTRUCTIONS:\n` +
+      `1. For CONFIRMED recipes: list ONLY the exact ingredients provided — do NOT invent, substitute, or add extras.\n` +
+      `2. AGGREGATE quantities: if "palak 200g" appears in 3 recipes, output "palak" once as "600g".\n` +
+      `   If recipe appears more than 1 time (shown above), multiply ingredients accordingly.\n` +
+      `3. Convert to Indian market units: 600g palak → "600g or 2 medium bunches".\n` +
+      `4. Estimate realistic Indian market prices (₹). Total MUST NOT exceed ₹${weeklyBudget}.\n` +
+      `5. Do NOT include dry goods, spices (salt/oil/masala), or cooking oil — those are in staples.\n` +
+      `6. Categorise each item: vegetables | fruits | dairy | protein | herbs\n` +
+      `7. Add health notes where clinically relevant (e.g., "low-sodium option — rinse before use").\n\n` +
+      `RETURN ONLY valid JSON:\n` +
       `{\n` +
-      `  "items": [\n` +
-      `    {\n` +
-      `      "name": "Palak (Spinach)",\n` +
-      `      "quantity": "500g",\n` +
-      `      "estimatedCost": 30,\n` +
-      `      "category": "vegetables",\n` +
-      `      "note": "High iron — pair with lemon for anaemia member"\n` +
-      `    }\n` +
-      `  ],\n` +
+      `  "items": [{\n` +
+      `    "name": "Palak",\n` +
+      `    "quantity": "600g or 2 medium bunches",\n` +
+      `    "estimatedCost": 45,\n` +
+      `    "category": "vegetables",\n` +
+      `    "usedIn": ["Palak Paneer", "Dal Palak"],\n` +
+      `    "note": "High in iron — pair with lemon for absorption"\n` +
+      `  }],\n` +
       `  "totalCost": 820,\n` +
       `  "budgetUsed": 820,\n` +
       `  "budgetTotal": ${weeklyBudget},\n` +

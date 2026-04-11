@@ -27,15 +27,19 @@ server/
 │   ├── obmp.js                   # One Base Many Plates — per-member plate modifications
 │   ├── budgetEngine.js           # Regional food cost baselines + budget splitting (40+ cities)
 │   ├── harmonyScore.js           # Family dietary harmony scoring (0-100)
-│   └── calorieCalculator.js      # ICMR calorie target ±400 kcal for goals
+│   ├── calorieCalculator.js      # ICMR calorie target ±400 kcal for goals
+│   └── fastingCalendar.js        # 2026 Indian fasting calendar (Navratri, Ekadashi, Shravan, festivals)
 ├── routes/
-│   ├── mealGen.js                # Meal plan generation (3 Gemini calls: staples, meals, buffer)
-│   ├── recipeGen.js              # Recipe detail (DB-first from `recepies` table + Gemini fallback)
-│   ├── grocery.js                # Grocery list (perishables via Gemini, null-safe user_id guard)
-│   └── chat.js                   # AI Chat (Gemini 2.5 Flash, family context, off-plan meal detection)
+│   ├── mealGen.js                # Meal plan generation (3 Gemini calls: staples, meals, buffer) + /recalibrate endpoint
+│   ├── recipeGen.js              # Recipe detail (DB-first + Gemini fallback) + /from-fridge-scan (Gemini Vision)
+│   ├── grocery.js                # Grocery list (precision prompt with actual stored ingredients)
+│   ├── chat.js                   # AI Chat (NutriNext Vaid, ICMR-NIN GI tables, jailbreak prevention)
+│   └── analytics.js              # Weekly health report card (/weekly-report) + fasting today (/fasting-today)
 src/
 ├── lib/supabase.js               # Supabase client
-├── contexts/AuthContext.jsx      # Auth state management
+├── contexts/
+│   ├── AuthContext.jsx           # Auth state management
+│   └── LanguageContext.jsx       # 10-language support (en, hi, ta, te, bn, mr, gu, kn, pa, ml)
 ├── components/
 │   ├── AuthLayout.jsx            # Split-screen auth wrapper
 │   ├── BottomNav.jsx             # Fixed bottom navigation (Home, Meals, AI Chat, Grocery, Profile)
@@ -49,12 +53,12 @@ src/
 │   ├── FamilySetup.jsx           # Profile setup (AI chat or form wizard)
 │   ├── MealPlanPage.jsx          # Weekly meal plan (context → generate → results, DB-based profile check)
 │   ├── RecipePage.jsx            # Recipe detail (DB + Gemini, step tracking, clinical warnings)
-│   ├── RecipesPage.jsx           # Recipe database browser (12,771 Indian recipes, search + filter)
+│   ├── RecipesPage.jsx           # Cook Today — today's meals action board with step-by-step cooking guide
 │   ├── GroceryPage.jsx           # Grocery + Pantry (shopping list ↔ pantry toggle, CRUD, budget tracking)
 │   ├── ChatPage.jsx              # AI Chat (voice overlay, Sarvam STT/TTS, quick chips, chat history)
 │   ├── ProfilePage.jsx           # Editable family profile (household settings, members, account)
 │   ├── ClinicalInsightsPage.jsx  # Clinical insights (BMI, nutritional gaps, medication timeline, harmony score, weekly trends, NutritionalDebtLedger, MedicationGuardrailTimeline, NutritionalShadowWarning, MealLogForm)
-│   ├── FoodScannerPage.jsx       # Gemini Vision food scanner (photograph meal → AI estimates nutrition, log to nutrition logs)
+│   ├── FoodScannerPage.jsx       # Dual-mode scanner: Meal Scan (nutrition) + Fridge Scan (recipe suggestions)
 │   ├── PantryScanPage.jsx        # Gemini Vision pantry scanner (photograph fridge → AI detects ingredients, add to pantry)
 │   └── ComingSoon.jsx            # Placeholder for upcoming features
 ├── App.jsx                       # Router + route definitions + BottomNav wiring
@@ -88,6 +92,7 @@ supabase/
 - `POST /api/pantry` — Add pantry item (auth required)
 - `PATCH /api/pantry/:id` — Update pantry item (auth required)
 - `DELETE /api/pantry/:id` — Delete pantry item (auth required)
+- `POST /api/meal-gen/recalibrate` — Dynamic meal recalibration when meal skipped/changed (kcal debt redistribution, diabetic GI constraints)
 - `POST /api/meal-gen/adjust-remaining` — Adjust remaining days after off-plan meal (Gemini)
 - `GET /api/health-logs` — Health logs (weight, blood sugar, BP) for family
 - `POST /api/health-logs` — Log a health reading
@@ -100,6 +105,9 @@ supabase/
 - `PATCH /api/leftovers/:id` — Mark leftover as used (family-scoped)
 - `GET /api/meal-feedback/:mealPlanId` — Get feedback for a meal plan
 - `POST /api/meal-feedback` — Submit like/dislike/skip for a meal (upsert)
+- `POST /api/recipe-gen/from-fridge-scan` — Gemini Vision fridge scan → 3 Indian recipes with family constraints
+- `POST /api/analytics/weekly-report` — AI weekly health report card (grade, wins, improvements, WhatsApp share)
+- `GET /api/analytics/fasting-today?region=` — Today's fasting day from Indian calendar
 
 ## Environment Variables (Replit Secrets)
 - `VITE_SUPABASE_URL` — Supabase project URL
@@ -200,6 +208,16 @@ npm start       # Production server (serves dist/ + API on 5000)
 8. **Meal Feedback** — Like/dislike/skip buttons on each meal card in MealPlanPage with persistence via /api/meal-feedback.
 - **New DB tables**: health_logs, nutrition_logs, leftover_items, meal_feedback (migration: migration_audit_tables.sql)
 - **IMPORTANT**: User must run `supabase/migration_audit_tables.sql` in Supabase SQL Editor before new features work.
+
+## BIC 2025 Strategic Fixes (April 2026)
+1. **FIX #1 — Dynamic Meal Recalibration** — `/api/meal-gen/recalibrate` redistributes kcal debt across remaining meals when a meal is skipped/changed. Diabetic constraints: no single meal +200 kcal above baseline, low-GI preference.
+2. **FIX #2 — Hardened Clinical Chat Prompt** — NutriNext Vaid identity lock, ICMR-NIN GI tables baked in, jailbreak prevention, medication interaction protocols, temperature 0.4/topP 0.85.
+3. **FIX #3 — Pantry-to-Plate Fridge Scan** — `/api/recipe-gen/from-fridge-scan` uses Gemini Vision to detect fridge contents and suggest 3 family-safe Indian recipes. FoodScannerPage has dual mode: Meal Scan + Fridge Scan.
+4. **FIX #4 — Cook Today** — RecipesPage replaced with today's meal action board. Shows each meal slot with macros, GI badge, cooking steps on demand.
+5. **FIX #5 — Grocery Pipeline Precision** — RecipeGen writes ingredients back to meal_plans.days JSON. Grocery prompt uses CONFIRMED stored ingredients (exact, no guessing) + AI fallback only for unknown recipes.
+6. **FIX #6 — Multilingual Language Context** — LanguageContext.jsx with 10 Indian languages. UI strings for key labels. Language selector on ProfilePage. Persisted to localStorage.
+7. **Feature A — Fasting Calendar** — `fastingCalendar.js` engine with 2026 Navratri, Ekadashi, Shravan, festival dates. Auto-injected into meal generation prompt. Dashboard banner on fasting days.
+8. **Feature B — Weekly Health Report Card** — `/api/analytics/weekly-report` generates AI report card (grade, wins, improvements, condition notes). WhatsApp share button on Dashboard.
 
 ## DO NOT MODIFY
 - AuthContext.jsx, supabase.js, LoginPage.jsx, RegisterPage.jsx, ProtectedRoute.jsx

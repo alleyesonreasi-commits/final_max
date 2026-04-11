@@ -240,6 +240,9 @@ app.use('/api/grocery', groceryRouter);
 const recipeGenRouter = require('./routes/recipeGen');
 app.use('/api/recipe-gen', recipeGenRouter);
 
+const analyticsRouter = require('./routes/analytics');
+app.use('/api/analytics', analyticsRouter);
+
 // ── CLINICAL INSIGHTS ─────────────────────────────────────────────────────────
 app.get('/api/health/insights', async (req, res) => {
   try {

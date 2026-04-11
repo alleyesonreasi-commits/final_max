@@ -353,7 +353,16 @@ async function runGeneration(jobId, { family, members, weeklyContext, memberCont
     ? medicationDirectives.join('\n')
     : 'No medications this week.';
 
-  const fastingBlock = fastingLines.length ? fastingLines.join('\n') : 'No fasting this week.';
+  let calendarFastingBlock = '';
+  try {
+    const { getFastingDaysForWeek, getFastingGeminiInstruction } = require('../engine/fastingCalendar');
+    const weekStart = weekDates[0]?.date || new Date().toISOString().split('T')[0];
+    const calendarFasts = getFastingDaysForWeek(weekStart, family.state_region || 'all');
+    calendarFastingBlock = getFastingGeminiInstruction(calendarFasts);
+  } catch (_) {}
+
+  const memberFastingBlock = fastingLines.length ? fastingLines.join('\n') : '';
+  const fastingBlock = [memberFastingBlock, calendarFastingBlock].filter(Boolean).join('\n') || 'No fasting this week.';
 
   const tiffinBlock = tiffinLines.length
     ? tiffinLines.join('\n')
@@ -789,5 +798,133 @@ router.post('/adjust-remaining', async (req, res) => {
     res.status(500).json({ error: e.message })
   }
 })
+
+router.post('/recalibrate', async (req, res) => {
+  const { mealPlanId, dayIndex, changedSlot, changedKcal = 0, familyId } = req.body;
+  const apiKey = process.env.GEMINI_API_KEY;
+
+  if (!mealPlanId || dayIndex === undefined || !changedSlot || !familyId) {
+    return res.status(400).json({ error: 'mealPlanId, dayIndex, changedSlot, familyId required' });
+  }
+
+  try {
+    const [{ data: plan }, { data: members }] = await Promise.all([
+      supabaseAdmin.from('meal_plans').select('days').eq('id', mealPlanId).single(),
+      supabaseAdmin.from('family_members').select('*').eq('family_id', familyId),
+    ]);
+
+    if (!plan) return res.status(404).json({ error: 'Plan not found' });
+
+    const targetDay = plan.days[dayIndex];
+    if (!targetDay) return res.status(400).json({ error: `No day at index ${dayIndex}` });
+
+    const SLOT_ORDER = ['breakfast', 'snacks', 'lunch', 'dinner'];
+    const changedIdx = SLOT_ORDER.indexOf(changedSlot);
+    if (changedIdx === -1) return res.status(400).json({ error: 'Invalid changedSlot' });
+
+    const remainingSlots = SLOT_ORDER
+      .slice(changedIdx + 1)
+      .filter(s => targetDay.meals?.[s]?.recipeName);
+
+    if (remainingSlots.length === 0) {
+      return res.json({ message: 'Last meal of day — no recalibration needed', targetDay });
+    }
+
+    const originalSlotKcal = targetDay.meals[changedSlot]?.totalKcal || 400;
+
+    const kcalDebt = originalSlotKcal - Number(changedKcal);
+    const debtPerSlot = Math.round(kcalDebt / remainingSlots.length);
+
+    const diabeticMembers = (members || [])
+      .filter(m => (m.health_conditions || []).includes('diabetes'))
+      .map(m => m.name);
+
+    const allergies = [...new Set(
+      (members || []).flatMap(m => m.allergies || []).filter(Boolean)
+    )];
+
+    const familyTotalTarget = (members || [])
+      .reduce((sum, m) => sum + (m.daily_calorie_target || 2000), 0);
+
+    const prompt = `You are an Indian clinical nutritionist AI.
+A family changed/skipped their ${changedSlot} on ${targetDay.dayName}.
+Original ${changedSlot} kcal: ${originalSlotKcal}. Actual consumed: ${changedKcal}.
+Caloric shortfall to recover: ${kcalDebt > 0 ? '+' + kcalDebt : kcalDebt} kcal
+Spread across ${remainingSlots.length} remaining meal(s): ${remainingSlots.join(', ')}.
+Each meal absorbs ~${debtPerSlot} kcal extra.
+
+CLINICAL RULES:
+- Diabetic members (${diabeticMembers.join(', ') || 'none'}): Keep GI low. 
+  Distribute shortfall GRADUALLY — NO single meal more than +200 kcal above baseline.
+  For diabetics prefer ragi, oats, chana dal, moong over maida or white rice.
+- Allergies to AVOID: ${allergies.join(', ') || 'none'}
+- Total family daily calorie target: ${familyTotalTarget} kcal
+- All meals must be authentic Indian home-cooked recipes.
+- Do NOT use recipes already in today's plan.
+
+CURRENT DAY CONTEXT:
+${JSON.stringify(targetDay.meals, null, 2)}
+
+TASK: Regenerate ONLY these slots: ${remainingSlots.join(', ')}
+Each slot needs: recipeName, totalKcal, protein (g), carbs (g), fat (g), ingredients (array of strings).
+Total kcal across these slots must compensate for the shortfall.
+
+Return ONLY valid JSON, no markdown:
+{
+  "slots": {
+    "${remainingSlots[0]}": {
+      "recipeName": "Dal Khichdi",
+      "totalKcal": 480,
+      "protein": 18,
+      "carbs": 65,
+      "fat": 12,
+      "ingredients": ["moong dal 100g", "rice 80g", "ghee 1 tsp", "cumin seeds"]
+    }
+  },
+  "recalibrationNote": "Brief explanation of what was adjusted and why"
+}`;
+
+    const newSlots = await callGemini(prompt, apiKey, 4096);
+
+    const updatedDays = [...plan.days];
+    const updatedDay = {
+      ...targetDay,
+      meals: { ...targetDay.meals },
+    };
+
+    updatedDay.meals[changedSlot] = {
+      ...updatedDay.meals[changedSlot],
+      _skipped: Number(changedKcal) === 0,
+      _actualKcal: Number(changedKcal),
+    };
+
+    for (const [slot, data] of Object.entries(newSlots.slots || {})) {
+      updatedDay.meals[slot] = {
+        ...updatedDay.meals[slot],
+        ...data,
+        _recalibrated: true,
+      };
+    }
+
+    updatedDays[dayIndex] = updatedDay;
+
+    await supabaseAdmin
+      .from('meal_plans')
+      .update({ days: updatedDays })
+      .eq('id', mealPlanId);
+
+    console.log(`[Recalibrate] Plan ${mealPlanId} day ${dayIndex} (${targetDay.dayName}) recalibrated. Debt: ${kcalDebt} kcal across ${remainingSlots.length} slot(s).`);
+
+    res.json({
+      updatedDay,
+      kcalDebt,
+      note: newSlots.recalibrationNote || 'Remaining meals adjusted to meet daily calorie goal.',
+    });
+
+  } catch (err) {
+    console.error('[Recalibrate]', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
 
 module.exports = router;

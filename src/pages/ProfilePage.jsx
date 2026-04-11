@@ -2,10 +2,11 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
+import { useLanguage, LANGUAGES } from '../contexts/LanguageContext'
 import {
   User, Save, Plus, Trash2, ChevronDown, ChevronUp,
   Loader2, CheckCircle2, AlertTriangle, ChevronLeft,
-  Settings, Users, Heart, Utensils, ShoppingCart
+  Settings, Users, Heart, Utensils, ShoppingCart, Globe
 } from 'lucide-react'
 
 const glass    = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
@@ -82,6 +83,35 @@ const GOAL_OPTIONS = [
   { value:'early_childhood_nutrition',label:'Early Childhood'},
   { value:'healthy_growth', label:'Healthy Growth' },
 ]
+
+function LanguageSelector() {
+  const langCtx = useLanguage()
+  if (!langCtx) return null
+  const { lang, setLang } = langCtx
+
+  return (
+    <div className={`${glass} p-5`}>
+      <div className="flex items-center gap-2 mb-3">
+        <Globe size={16} className="text-[#00C58A]" />
+        <p className="text-xs font-black text-slate-400 uppercase tracking-wider">App Language</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {Object.entries(LANGUAGES).map(([code, { label }]) => (
+          <button
+            key={code}
+            onClick={() => setLang(code)}
+            className={`px-3.5 py-1.5 rounded-full text-sm font-semibold border transition-all ${
+              lang === code
+                ? 'bg-[#00C58A] text-white border-[#00C58A] shadow-sm'
+                : 'bg-white/60 text-slate-600 border-white/50 hover:bg-green-50 hover:text-green-700'
+            }`}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 function toggle(arr, item) {
   const a = Array.isArray(arr) ? arr : []
@@ -695,6 +725,8 @@ export default function ProfilePage() {
                 </div>
               </div>
             </div>
+            <LanguageSelector />
+
             <div className={`${glass} p-6 space-y-3`}>
               <p className="text-xs font-black text-slate-400 uppercase tracking-wider mb-4">Quick Links</p>
               {[
