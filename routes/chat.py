@@ -9,6 +9,7 @@ from engine.language_middleware import inject_language, SUPPORTED_LANGUAGES, det
 from engine.ai_client import generate_text
 from middleware.auth import require_auth, get_authenticated_user_id, verify_member_ownership
 
+
 chat_bp = Blueprint("chat", __name__)
 
 
@@ -85,13 +86,16 @@ FAMILY CONTEXT:
     system_prompt = inject_language(system_prompt, language)
 
     supabase = get_supabase()
+    family = get_family_by_user_id(user_id)
+    family_id = family["id"] if family else None
+
     chat_history = []
-    if conversation_id:
+    if family_id:
         try:
             hist_res = (
                 supabase.table("chat_messages")
                 .select("role, content")
-                .eq("conversation_id", conversation_id)
+                .eq("family_id", family_id)
                 .order("created_at", desc=False)
                 .limit(20)
                 .execute()
@@ -119,33 +123,31 @@ FAMILY CONTEXT:
     if needs_rebalance:
         reply = reply.replace("||REBALANCE||", "")
 
-    if not conversation_id:
-        import uuid
-        conversation_id = str(uuid.uuid4())
+    lang_code = f"{language}-IN" if len(language) == 2 else language
 
-    try:
-        supabase.table("chat_messages").insert([
-            {
-                "conversation_id": conversation_id,
-                "user_id": user_id,
-                "member_id": member_id,
-                "role": "user",
-                "content": message,
-            },
-            {
-                "conversation_id": conversation_id,
-                "user_id": user_id,
-                "member_id": member_id,
-                "role": "assistant",
-                "content": reply,
-            },
-        ]).execute()
-    except Exception as e:
-        print(f"[Chat] Warning: Could not save chat messages: {e}")
+    if family_id:
+        try:
+            supabase.table("chat_messages").insert([
+                {
+                    "family_id": family_id,
+                    "user_id": user_id,
+                    "role": "user",
+                    "content": message,
+                    "language_code": lang_code,
+                },
+                {
+                    "family_id": family_id,
+                    "user_id": user_id,
+                    "role": "assistant",
+                    "content": reply,
+                    "language_code": lang_code,
+                },
+            ]).execute()
+        except Exception as e:
+            print(f"[Chat] Warning: Could not save chat messages: {e}")
 
     result = {
         "reply": reply,
-        "conversation_id": conversation_id,
         "language_detected": language,
         "trigger_rebalance": needs_rebalance,
     }

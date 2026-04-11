@@ -150,7 +150,8 @@ export default function DailyFeed() {
     let consumed = 0
     const meals = todayMeals?.meals || {}
     for (const [slot, meal] of Object.entries(meals)) {
-      if (mealStatus[slot] === 'eaten' && meal?.estimated_kcal) {
+      const status = mealStatus[slot]
+      if ((status === 'eaten' || status === 'altered') && meal?.estimated_kcal) {
         consumed += meal.estimated_kcal
       }
     }

@@ -1,6 +1,7 @@
 import os
 import requests as http_requests
 from flask import Blueprint, request, jsonify
+from middleware.auth import require_auth
 
 voice_bp = Blueprint("voice", __name__)
 
@@ -15,6 +16,7 @@ SUPPORTED_LANGS = [
 
 
 @voice_bp.route("/api/voice/stt", methods=["POST"])
+@require_auth
 def speech_to_text():
     if not SARVAM_KEY:
         return jsonify({
@@ -58,6 +60,7 @@ def speech_to_text():
 
 
 @voice_bp.route("/api/voice/tts", methods=["POST"])
+@require_auth
 def text_to_speech():
     if not SARVAM_KEY:
         return jsonify({

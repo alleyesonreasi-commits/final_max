@@ -113,15 +113,19 @@ CREATE POLICY "pantry_delete" ON pantry_items FOR DELETE
   ));
 
 -- ── TABLE: chat_messages ────────────────────────────────────────────
+-- Uses family_id + language_code schema (consistent with migration_chat_messages.sql)
 CREATE TABLE IF NOT EXISTS chat_messages (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  conversation_id uuid NOT NULL,
+  family_id       uuid REFERENCES families(id) ON DELETE CASCADE NOT NULL,
   user_id         uuid REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
-  member_id       uuid REFERENCES family_members(id) ON DELETE SET NULL,
   role            text NOT NULL CHECK (role IN ('user', 'assistant')),
   content         text NOT NULL,
+  language_code   text NOT NULL DEFAULT 'en-IN',
   created_at      timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_family ON chat_messages(family_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages(user_id);
 
 ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
 
@@ -129,4 +133,10 @@ CREATE POLICY "chat_select" ON chat_messages FOR SELECT
   USING (auth.uid() = user_id);
 
 CREATE POLICY "chat_insert" ON chat_messages FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
+  WITH CHECK (
+    auth.uid() = user_id
+    AND EXISTS (SELECT 1 FROM families WHERE families.id = chat_messages.family_id AND families.user_id = auth.uid())
+  );
+
+CREATE POLICY "chat_delete" ON chat_messages FOR DELETE
+  USING (auth.uid() = user_id);

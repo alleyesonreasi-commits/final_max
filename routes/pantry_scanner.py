@@ -80,6 +80,7 @@ def scan_pantry():
 
 
 @scanner_bp.route("/api/nutrition/food-scan", methods=["POST"])
+@require_auth
 def food_nutrition_scan():
     data = request.get_json() or {}
     image_b64 = data.get("imageBase64", "")

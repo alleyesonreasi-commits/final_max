@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
+import { useAppStore } from '../lib/store'
 import { ArrowLeft, Camera, Loader2, Scan, Minus, Plus } from 'lucide-react'
 
 const glass = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
@@ -28,6 +29,7 @@ export default function FoodScannerPage() {
   const [mode, setMode] = useState('food')
   const fileRef = useRef()
   const navigate = useNavigate()
+  const { currentMemberId } = useAppStore()
 
   function getQty(idx) { return quantities[idx] ?? 1 }
   function setQty(idx, val) {
@@ -102,13 +104,19 @@ export default function FoodScannerPage() {
       if (!user) return
       const { data: family } = await supabase.from('families').select('id').eq('user_id', user.id).single()
       if (!family) return
-      const { data: members } = await supabase.from('family_members').select('id').eq('family_id', family.id).limit(1)
+      const { data: members } = await supabase.from('family_members').select('id').eq('family_id', family.id)
       if (!members?.length) return
+      const memberId = (currentMemberId && members.find(m => m.id === currentMemberId))
+        ? currentMemberId
+        : members[0].id
+      const mealHour = new Date().getHours()
+      const mealType = mealHour < 11 ? 'breakfast' : mealHour < 15 ? 'lunch' : mealHour < 18 ? 'snack' : 'dinner'
       const logRes = await fetch('/api/nutrition-logs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
         body: JSON.stringify({
-          member_id: members[0].id, meal_type: 'lunch',
+          member_id: memberId,
+          meal_type: mealType,
           food_description: `${item.name} (${qty}x ${item.serving})`,
           calories: Math.round((item.calories || 0) * qty),
           protein_g: Math.round((item.protein || 0) * qty * 10) / 10,

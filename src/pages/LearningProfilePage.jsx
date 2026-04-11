@@ -36,7 +36,7 @@ export default function LearningProfilePage() {
 
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]">
-      <div className="lp-center">
+      <div className="flex flex-col items-center gap-3">
         <div className="lp-spinner" />
         <p className="text-sm text-slate-500">Loading preference profile...</p>
       </div>
@@ -45,20 +45,24 @@ export default function LearningProfilePage() {
 
   if (error) return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]">
-      <div className="lp-center">
-        <p className="text-red-500">{error}</p>
-        <button className="lp-btn-retry" onClick={fetchProfile}>Retry</button>
+      <div className="flex flex-col items-center gap-4 p-6 text-center max-w-sm">
+        <p className="text-red-500 font-medium">{error}</p>
+        <button
+          onClick={fetchProfile}
+          className="px-5 py-2.5 bg-[#00C58A] text-white rounded-2xl font-bold text-sm hover:bg-[#00A572] transition-colors">
+          Try Again
+        </button>
       </div>
     </div>
   )
 
   if (!hasData || !profile) return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff] pb-24">
-      <div className="lp-center lp-empty-state">
-        <div className="lp-empty-icon">🧠</div>
+      <div className="flex flex-col items-center gap-4 text-center px-6 max-w-sm">
+        <div className="text-6xl">🧠</div>
         <h2 className="text-xl font-bold text-slate-800">AI Hasn't Learned Yet</h2>
-        <p className="text-slate-500">Rate meals on your Meal Plan page to help the AI learn your family's preferences.</p>
-        <div className="lp-step-hint">
+        <p className="text-slate-500 text-sm leading-relaxed">Rate meals on your Meal Plan page to help the AI learn your family's preferences.</p>
+        <div className="bg-amber-50 border border-amber-100 rounded-2xl px-4 py-3 text-sm text-amber-700 font-medium">
           Go to Meals → Tap ★ stars on any meal → Come back here
         </div>
       </div>
@@ -73,7 +77,7 @@ export default function LearningProfilePage() {
 
   return (
     <div className="min-h-screen pb-24 bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]">
-      <div className="lp-page">
+      <div className="max-w-lg mx-auto px-4 pt-6 space-y-0">
 
         <div className="flex justify-between items-start mb-5">
           <div>

@@ -118,8 +118,13 @@ export default function MealPlanPage() {
   const [activeDay,    setActiveDay]    = useState(0)
   const [feedback,     setFeedback]    = useState({})
   const [feedbackSaving, setFeedbackSaving] = useState({})
-  const pollRef = useRef(null)
+  const pollRef    = useRef(null)
+  const trickleRef = useRef(null)
   useEffect(() => { if (user) load() }, [user])
+  useEffect(() => () => {
+    if (pollRef.current)    clearTimeout(pollRef.current)
+    if (trickleRef.current) clearInterval(trickleRef.current)
+  }, [])
 
   const FEEDBACK_TAGS = [
     { id: 'too_spicy', label: '🌶️ Too Spicy' },
@@ -338,6 +343,14 @@ export default function MealPlanPage() {
       }, delay)
     })
 
+    if (trickleRef.current) clearInterval(trickleRef.current)
+    trickleRef.current = setInterval(() => {
+      setGenStatus(prev => {
+        if (prev.progress >= 98) return prev
+        return { ...prev, progress: prev.progress + 0.5 }
+      })
+    }, 3000)
+
     const days        = getDaysInCurrentMonth()
     const eatingOut   = ctx.eating_out || 'none'
     let mult = 1.0
@@ -375,9 +388,11 @@ export default function MealPlanPage() {
           ' — Check that SUPABASE_SERVICE_KEY is set in Replit Secrets.')
       }
 
+      if (trickleRef.current) { clearInterval(trickleRef.current); trickleRef.current = null }
       setGenStatus({ progress: 99, message: 'Done! Loading your plan...' })
       await reloadPlanFromDB()
     } catch (e) {
+      if (trickleRef.current) { clearInterval(trickleRef.current); trickleRef.current = null }
       setError('Failed to generate plan: ' + e.message)
       setState('context_review')
     }

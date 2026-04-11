@@ -212,6 +212,20 @@ export default function ChatPage() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, sending])
 
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop())
+        streamRef.current = null
+      }
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current.src = ''
+        audioRef.current = null
+      }
+    }
+  }, [])
+
   const buildContext = useCallback(() => {
     if (!family) return ''
     const memberLines = members.map(m => {
@@ -359,9 +373,13 @@ export default function ChatPage() {
     try {
       setIsSpeaking(true)
       setVoiceStatus('Speaking...')
+      const { data: { session: ttsSession } } = await supabase.auth.getSession()
       const res = await fetch('/api/voice/tts', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ttsSession?.access_token ? { Authorization: `Bearer ${ttsSession.access_token}` } : {}),
+        },
         body: JSON.stringify({ text: spoken, language_code: useLang }),
       })
       if (!res.ok) { setIsSpeaking(false); setVoiceStatus(''); return }
@@ -417,10 +435,15 @@ export default function ChatPage() {
     setIsProcessing(true)
     setVoiceStatus('Converting speech to text...')
     try {
+      const { data: { session: sttSession } } = await supabase.auth.getSession()
       const fd = new FormData()
       fd.append('audio', blob, 'recording.webm')
       fd.append('language', lang)
-      const res  = await fetch('/api/voice/stt', { method: 'POST', body: fd })
+      const res  = await fetch('/api/voice/stt', {
+        method: 'POST',
+        body: fd,
+        headers: sttSession?.access_token ? { Authorization: `Bearer ${sttSession.access_token}` } : {},
+      })
       const data = await res.json()
       if (data.error || !data.transcript?.trim()) {
         setVoiceStatus("Couldn't understand — please try again")
