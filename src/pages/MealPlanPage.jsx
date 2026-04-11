@@ -79,22 +79,20 @@ export default function MealPlanPage() {
 
   async function loadFeedback(planId) {
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch(`/api/meal-feedback?meal_plan_id=${planId}`, {
-        headers: { Authorization: `Bearer ${session?.access_token}` }
-      })
-      if (res.ok) {
-        const d = await res.json()
-        const fb = {};
-        (d.feedback || []).forEach(f => { fb[`${f.day_index}_${f.meal_type}`] = f })
-        setFeedback(fb)
-      }
+      const { data: rows } = await supabase
+        .from('meal_feedback')
+        .select('*')
+        .eq('meal_plan_id', planId)
+      const fb = {};
+      (rows || []).forEach(f => { fb[`${f.day_index}_${f.meal_type}`] = f })
+      setFeedback(fb)
     } catch (_) {}
   }
 
   async function submitFeedback(dayIndex, mealType, liked, skipReason) {
     const key = `${dayIndex}_${mealType}`
     const payload = {
+      family_id: family?.id,
       meal_plan_id: mealPlan?.id,
       day_index: dayIndex,
       meal_type: mealType,
@@ -103,11 +101,8 @@ export default function MealPlanPage() {
     }
     setFeedback(prev => ({ ...prev, [key]: { liked: payload.liked, skip_reason: payload.skip_reason } }))
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      await fetch('/api/meal-feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
-        body: JSON.stringify(payload)
+      await supabase.from('meal_feedback').upsert(payload, {
+        onConflict: 'family_id,meal_plan_id,day_index,meal_type'
       })
     } catch (_) {}
   }
@@ -258,26 +253,22 @@ export default function MealPlanPage() {
     const weeklyPerishable= ctx.weekly_budget_override || Math.round((perishables / days) * 7)
 
     try {
-      const res = await fetch('/api/meal-gen/generate', {
+      const { data: { session } } = await supabase.auth.getSession()
+      setGenStatus({ progress: 30, message: 'Sending to AI chef...' })
+
+      const res = await fetch('/api/meal-plan/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
         body: JSON.stringify({
-          family,
-          members,
-          weeklyContext: ctx,
-          memberContexts: ctx.member_contexts || [],
-          budget: {
-            ...budget,
-            weeklyPerishable,
-            staplesBudget: Math.round(adj * 0.40),
-            bufferBudget:  Math.round(adj * 0.10),
-          },
-          weekStart:       getCurrentWeekStart(),
-          familyId:        family.id,
-          userId:          user.id,
-          weeklyContextId: ctx.id || null,
+          language: ctx.member_contexts?.[0]?.language || 'en',
+          special_request: ctx.special_request || '',
         }),
       })
+      setGenStatus({ progress: 70, message: 'Processing meal plan...' })
+
       const text = await res.text()
       if (!text) throw new Error('Server returned empty response (status ' + res.status + ')')
       let body
@@ -285,48 +276,18 @@ export default function MealPlanPage() {
         throw new Error('Server error (status ' + res.status + '): ' + text.slice(0, 200))
       }
       if (body.error) throw new Error(body.error)
-      pollJob(body.jobId)
+
+      if (body.save_error) {
+        setSaveError('Plan generated but could not be saved: ' + body.save_error +
+          ' — Check that SUPABASE_SERVICE_KEY is set in Replit Secrets.')
+      }
+
+      setGenStatus({ progress: 90, message: 'Saving your plan...' })
+      await reloadPlanFromDB()
     } catch (e) {
-      setError('Failed to start generation: ' + e.message)
+      setError('Failed to generate plan: ' + e.message)
       setState('context_review')
     }
-  }
-
-  function pollJob(jobId) {
-    if (pollRef.current) clearInterval(pollRef.current)
-    pollRef.current = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/meal-gen/status/${jobId}`)
-        const job = await res.json()
-        pollRef.failCount = 0;
-        setGenStatus({ progress: job.progress || 5, message: job.message || '...' })
-
-        if (job.status === 'done' && job.result) {
-          clearInterval(pollRef.current)
-
-          if (job.result.saveError) {
-            setSaveError('Plan generated but could not be saved: ' + job.result.saveError +
-              ' — Check that SUPABASE_SERVICE_KEY is set in Replit Secrets.')
-          }
-
-          await reloadPlanFromDB()
-        } else if (job.status === 'error') {
-          clearInterval(pollRef.current)
-          setError('Generation failed: ' + (job.error || 'Unknown error'))
-          setState('context_review')
-        }
-      } catch (err) {
-        console.error('[MealPlan] Poll error:', err);
-        if (!pollRef.failCount) pollRef.failCount = 0;
-        pollRef.failCount++;
-        if (pollRef.failCount >= 5) {
-          clearInterval(pollRef.current);
-          setError('Lost connection to the server. Please try generating again.');
-          setState('context_review');
-          pollRef.failCount = 0;
-        }
-      }
-    }, 2500)
   }
 
   async function reloadPlanFromDB() {

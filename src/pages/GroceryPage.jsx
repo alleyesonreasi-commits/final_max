@@ -170,7 +170,7 @@ function Section({ title, subtitle, emoji, items, checkedKeys, onToggle,
         <div className="flex flex-col items-center justify-center py-10 gap-3">
           <Loader2 size={28} className="text-[#00C58A] animate-spin"/>
           <p className="text-sm text-slate-400 font-medium">Generating your shopping list...</p>
-          <p className="text-xs text-slate-400">Gemini is reading your 7-day meal plan</p>
+          <p className="text-xs text-slate-400">AI is analyzing your 7-day meal plan</p>
         </div>
       )}
 
@@ -283,52 +283,50 @@ export default function GroceryPage() {
   async function loadPantry() {
     setPantryLoad(true)
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/pantry', {
-        headers: { Authorization: `Bearer ${session.access_token}` }
-      })
-      const json = await res.json()
-      if (json.error) throw new Error(json.error)
-      setPantryItems(json)
+      if (!family?.id) return
+      const { data, error: err } = await supabase
+        .from('pantry_items')
+        .select('*')
+        .eq('family_id', family.id)
+      if (err) throw new Error(err.message)
+      setPantryItems(data || [])
     } catch(e) { setPantryError(e.message) }
     finally { setPantryLoad(false) }
   }
 
   async function addPantryItem() {
-    if (!newItem.trim()) return
+    if (!newItem.trim() || !family?.id) return
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/pantry', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ item_name: newItem.trim(), quantity: newQty.trim(), category: newCat })
-      })
-      const json = await res.json()
-      if (json.error) throw new Error(json.error)
-      setPantryItems(prev => [...prev, json])
+      const { data, error: err } = await supabase
+        .from('pantry_items')
+        .upsert({
+          family_id: family.id,
+          item_name: newItem.trim(),
+          quantity: newQty.trim(),
+          category: newCat,
+          detected_via: 'manual',
+        }, { onConflict: 'family_id,item_name' })
+        .select()
+        .single()
+      if (err) throw new Error(err.message)
+      setPantryItems(prev => [...prev.filter(p => p.item_name !== newItem.trim()), data])
       setNewItem(''); setNewQty('')
     } catch(e) { setPantryError(e.message) }
   }
 
   async function togglePantryItem(id, currentVal) {
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      await fetch(`/api/pantry/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ is_available: !currentVal })
-      })
+      await supabase
+        .from('pantry_items')
+        .update({ is_available: !currentVal })
+        .eq('id', id)
       setPantryItems(prev => prev.map(p => p.id === id ? { ...p, is_available: !currentVal } : p))
     } catch(e) { console.warn('Toggle pantry error:', e.message) }
   }
 
   async function deletePantryItem(id) {
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      await fetch(`/api/pantry/${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${session.access_token}` }
-      })
+      await supabase.from('pantry_items').delete().eq('id', id)
       setPantryItems(prev => prev.filter(p => p.id !== id))
     } catch(e) { console.warn('Delete pantry error:', e.message) }
   }
@@ -367,9 +365,13 @@ export default function GroceryPage() {
       const bufferRow     = lists?.find(l => l.list_type === 'buffer')
       const perishRow     = lists?.find(l => l.list_type === 'perishables')
 
-      setStaples(staplesRow?.items     || [])
-      setBufferItems(bufferRow?.items  || [])
-      setPerishables(perishRow?.items  || [])
+      const norm = items => (items || []).map(i => ({
+        ...i,
+        estimatedCost: i.estimated_cost_rs ?? i.estimatedCost ?? 0,
+      }))
+      setStaples(norm(staplesRow?.items))
+      setBufferItems(norm(bufferRow?.items))
+      setPerishables(norm(perishRow?.items))
 
       setLoading(false)
 
@@ -406,12 +408,20 @@ export default function GroceryPage() {
   async function fetchPerishables(planId, familyId) {
     setPerishLoading(true); setPerishError('')
     try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const headers = {}
+      if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`
       const res = await fetch(
-        `/api/grocery/perishables?mealPlanId=${planId}&familyId=${familyId}`
+        `/api/grocery/perishables?meal_plan_id=${planId}`,
+        { headers }
       )
       const data = await res.json()
       if (data.error) throw new Error(data.error)
-      setPerishables(data.items || [])
+      const items = (data.items || []).map(i => ({
+        ...i,
+        estimatedCost: i.estimated_cost_rs ?? i.estimatedCost ?? 0,
+      }))
+      setPerishables(items)
     } catch (err) {
       setPerishError('Could not generate shopping list: ' + err.message)
     } finally {

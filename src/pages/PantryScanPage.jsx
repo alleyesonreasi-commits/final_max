@@ -61,21 +61,33 @@ export default function PantryScanPage() {
     setError('')
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/pantry/scan-image', {
+      const blob = await fetch(`data:${image.mimeType};base64,${image.base64}`).then(r => r.blob())
+      const formData = new FormData()
+      formData.append('image', blob, 'scan.jpg')
+      formData.append('language', language)
+
+      const headers = {}
+      if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`
+
+      const res = await fetch('/api/scan-pantry', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
-          'X-Language': language,
-        },
-        body: JSON.stringify({ imageBase64: image.base64, mimeType: image.mimeType }),
+        headers,
+        body: formData,
       })
       if (!res.ok) throw new Error((await res.json()).error || 'Scan failed')
       const data = await res.json()
       setResult(data)
 
-      if (data.detected?.length > 0) {
-        fetchRecipeSuggestions(data.detected)
+      const items = data.items_detected || data.detected || []
+      if (items.length > 0) {
+        const detected = items.map(i => ({
+          item: i.item_name || i.item || i.name || '',
+          quantity: i.quantity || '',
+          category: i.category || 'other',
+          freshness: i.freshness || 'unknown',
+        }))
+        setResult(prev => ({ ...prev, detected }))
+        fetchRecipeSuggestions(detected)
       }
     } catch (err) {
       setError(err.message)
@@ -90,18 +102,25 @@ export default function PantryScanPage() {
       const ingredients = detected
         .filter(d => !rejected.has(d.item))
         .map(d => d.item)
-      const res = await fetch('/api/pantry/recipe-suggestions', {
+      const res = await fetch('/api/chat/message', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
           'X-Language': language,
         },
-        body: JSON.stringify({ ingredients }),
+        body: JSON.stringify({
+          message: `Based on these pantry ingredients: ${ingredients.join(', ')}. Suggest 3-4 quick Indian recipes I can make. Keep it brief with recipe name, time, and key steps.`,
+          language,
+        }),
       })
       if (res.ok) {
         const data = await res.json()
-        setRecipes(data.recipes || data.suggestions || [])
+        if (data.reply) {
+          setRecipes([{ text: data.reply }])
+        } else {
+          setRecipes(data.recipes || data.suggestions || [])
+        }
       }
     } catch {}
     setRecipeLoading(false)
@@ -110,20 +129,22 @@ export default function PantryScanPage() {
   async function addToPantry(item) {
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/pantry', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
-        },
-        body: JSON.stringify({
-          item_name: item.item,
-          quantity: item.estimated_qty || item.quantity,
-          category: item.category || 'other',
-          added_via: 'scan',
-        }),
-      })
-      if (res.ok) setAdded(prev => new Set([...prev, item.item]))
+      if (!session?.user?.id) return
+
+      const { data: fams } = await supabase
+        .from('families').select('id')
+        .eq('user_id', session.user.id).limit(1)
+      const familyId = fams?.[0]?.id
+      if (!familyId) return
+
+      await supabase.from('pantry_items').upsert({
+        family_id: familyId,
+        item_name: item.item,
+        quantity: item.estimated_qty || item.quantity || '',
+        category: item.category || 'other',
+        detected_via: 'camera_scan',
+      }, { onConflict: 'family_id,item_name' })
+      setAdded(prev => new Set([...prev, item.item]))
     } catch {}
   }
 
@@ -262,10 +283,16 @@ export default function PantryScanPage() {
         {recipes && recipes.length > 0 && (
           <div className="space-y-3">
             <p className="text-xs font-black text-slate-400 uppercase tracking-wider px-1">
-              Recipe Suggestions ({recipes.length})
+              Recipe Suggestions
             </p>
             {recipes.map((recipe, i) => (
               <div key={i} className={`${glass} p-4`}>
+                {recipe.text ? (
+                  <div className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">
+                    {recipe.text}
+                  </div>
+                ) : (
+                  <>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
                     <p className="font-bold text-slate-800 text-sm">{recipe.recipeName || recipe.name}</p>
@@ -303,6 +330,8 @@ export default function PantryScanPage() {
                       </p>
                     ))}
                   </div>
+                )}
+                  </>
                 )}
               </div>
             ))}

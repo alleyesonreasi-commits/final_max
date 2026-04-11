@@ -108,9 +108,25 @@ npm run build   # Production build → dist/
 npm start       # gunicorn production server on 5000
 ```
 
+## Bug Fixes Applied (April 2026)
+
+### Frontend–Backend API Contract Fixes
+All frontend API calls have been aligned with the actual Flask backend routes:
+
+1. **`src/lib/api.js`** — Complete rewrite: all endpoint paths now match Flask routes exactly
+2. **`MealPlanPage.jsx`** — Changed from async polling (`/api/meal-gen/generate` + `/api/meal-gen/status`) to synchronous `/api/meal-plan/generate`. Meal feedback now uses Supabase directly instead of missing `/api/meal-feedback` endpoint.
+3. **`DailyFeed.jsx`** — Fixed `meal_slot` → `slot` field name, fixed `adjustments` dict handling (was treating as array), replaced missing `/api/analytics/fasting-today` with `/api/vrat/active`
+4. **`ChatPage.jsx`** — Fixed `handleAdjustPlan` from old `/api/meal-gen/adjust-remaining` to `/api/rebalance/log-and-adjust`
+5. **`GroceryPage.jsx`** — Pantry CRUD now uses Supabase directly. Fixed `estimatedCost` → `estimated_cost_rs` field mapping. Fixed `mealPlanId` → `meal_plan_id` query param. Replaced "Gemini" text with "AI".
+6. **`PantryScanPage.jsx`** — Fixed scan endpoint from `/api/pantry/scan-image` (JSON) to `/api/scan-pantry` (multipart FormData). Recipe suggestions now use chat endpoint. Pantry add uses Supabase directly.
+
+### Data Format Fixes
+- Grocery items: backend returns `estimated_cost_rs`, frontend normalizes to `estimatedCost`
+- Rebalance response: `adjustments` is a dict (keyed by slot name), not an array
+- Vrat/fasting data: uses `display_name`/`vrat_type` fields from vrat engine
+
 ## Migration Notes
 - Old Node.js/Express + Gemini backend (`server/`) has been fully removed. Flask is the sole backend.
 - Member profile updates auto-recompute ICMR calorie/protein targets.
 - All data endpoints enforce JWT auth via `@require_auth` middleware.
-- Frontend rebuild (Task #2) is updating all API calls to match the new Flask endpoints.
 - Post-merge setup script: `scripts/post-merge.sh` (npm install + pip install)

@@ -114,10 +114,18 @@ export default function DailyFeed() {
       }
 
       try {
-        const fRes = await fetch(`/api/analytics/fasting-today?region=${encodeURIComponent(fam.state_region || '')}`)
-        if (fRes.ok) {
-          const fData = await fRes.json()
-          if (fData.fasting) setFastingToday(fData.fasting)
+        const { data: { session } } = await supabase.auth.getSession()
+        if (mems?.length) {
+          const mid = currentMemberId || mems[0]?.id
+          if (mid && session?.access_token) {
+            const fRes = await fetch(`/api/vrat/active?member_id=${mid}`, {
+              headers: { Authorization: `Bearer ${session.access_token}` }
+            })
+            if (fRes.ok) {
+              const fData = await fRes.json()
+              if (fData.active && fData.vrat) setFastingToday(fData.vrat)
+            }
+          }
         }
       } catch {}
 
@@ -169,7 +177,7 @@ export default function DailyFeed() {
           body: JSON.stringify({
             meal_plan_id: mealPlan?.id,
             member_id: currentMemberId,
-            meal_slot: slot,
+            slot: slot,
             new_status: newStatus,
             actual_food: altFood || undefined,
             actual_kcal: altKcal || undefined,
@@ -178,9 +186,10 @@ export default function DailyFeed() {
         })
         if (res.ok) {
           const data = await res.json()
-          if (data.adjustments?.length) {
+          const adjKeys = Object.keys(data.adjustments || {})
+          if (adjKeys.length > 0) {
             setRebalanceAlert({
-              message: data.message || 'Remaining meals adjusted to meet your daily goal!',
+              message: data.reasoning || 'Remaining meals adjusted to meet your daily goal!',
               adjustments: data.adjustments,
             })
             setTimeout(() => useAppStore.getState().clearRebalanceAlert(), 8000)
@@ -272,8 +281,8 @@ export default function DailyFeed() {
           <div className="bg-gradient-to-r from-orange-50 to-amber-50 border border-orange-200/60 rounded-[20px] p-4 flex items-center gap-3">
             <span className="text-2xl">🪷</span>
             <div>
-              <p className="font-bold text-orange-800 text-sm">{fastingToday.name || 'Fasting Day'}</p>
-              <p className="text-xs text-orange-600">{fastingToday.description || 'Special diet rules apply today'}</p>
+              <p className="font-bold text-orange-800 text-sm">{fastingToday.display_name || fastingToday.name || fastingToday.vrat_type || 'Fasting Day'}</p>
+              <p className="text-xs text-orange-600">{fastingToday.description || fastingToday.calorie_strategy || 'Special diet rules apply today'}</p>
             </div>
           </div>
         )}

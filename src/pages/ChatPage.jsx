@@ -325,13 +325,20 @@ export default function ChatPage() {
     setAdjustResult(null)
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      const res = await fetch('/api/meal-gen/adjust-remaining', {
+      const store = useAppStore.getState()
+      const res = await fetch('/api/rebalance/log-and-adjust', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token}`,
+          'X-Member-Id': store.currentMemberId || '',
+        },
         body: JSON.stringify({
-          mealPlanId: planId,
-          loggedMeal: adjustBanner.food,
-          loggedKcal: adjustBanner.kcal,
+          member_id: store.currentMemberId,
+          slot: 'lunch',
+          new_status: 'altered',
+          actual_food: adjustBanner.food,
+          actual_kcal: adjustBanner.kcal,
         }),
       })
       const data = await res.json()

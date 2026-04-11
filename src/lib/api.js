@@ -43,38 +43,28 @@ async function uploadFile(path, formData) {
 
 export const api = {
   profile: {
-    getMembers: () => request('GET', '/profile/members'),
-    getMember: (id) => request('GET', `/profile/members/${id}`),
-    createMember: (data) => request('POST', '/profile/members', data),
-    updateMember: (id, data) => request('PUT', `/profile/members/${id}`, data),
-    deleteMember: (id) => request('DELETE', `/profile/members/${id}`),
-    getUserProfile: () => request('GET', '/profile/user'),
-    updateUserProfile: (data) => request('PUT', '/profile/user', data),
+    getFamily: () => request('GET', '/profile/family'),
+    createFamily: (data) => request('POST', '/profile/family', data),
+    updateFamily: (data) => request('PUT', '/profile/family', data),
+    addMember: (data) => request('POST', '/profile/member', data),
+    updateMember: (id, data) => request('PUT', `/profile/member/${id}`, data),
+    deleteMember: (id) => request('DELETE', `/profile/member/${id}`),
   },
 
   dailyFeed: {
-    getToday: (memberId) => request('GET', `/daily-feed/today${memberId ? `?member_id=${memberId}` : ''}`),
-    getTodayAll: () => request('GET', '/daily-feed/today'),
+    getToday: (memberId) => request('GET', `/daily-feed?member_id=${memberId}`),
   },
 
   mealPlan: {
-    getCurrent: () => request('GET', '/meal-plan/current'),
+    getLatest: () => request('GET', '/meal-plan/latest'),
     generate: (data) => request('POST', '/meal-plan/generate', data),
-    getStatus: (jobId) => request('GET', `/meal-plan/status/${jobId}`),
   },
 
   rebalance: {
     logAndAdjust: (data) => request('POST', '/rebalance/log-and-adjust', data),
   },
 
-  pantry: {
-    scan: (formData) => uploadFile('/pantry/scan', formData),
-    getItems: () => request('GET', '/pantry/items'),
-    addItem: (data) => request('POST', '/pantry/items', data),
-    updateItem: (id, data) => request('PUT', `/pantry/items/${id}`, data),
-    deleteItem: (id) => request('DELETE', `/pantry/items/${id}`),
-    getRecipeSuggestions: () => request('GET', '/pantry/recipe-suggestions'),
-  },
+  scanPantry: (formData) => uploadFile('/scan-pantry', formData),
 
   grocery: {
     getPerishables: (planId, memberName) => {
@@ -84,7 +74,6 @@ export const api = {
     },
     getProvenance: (planId, itemName) =>
       request('GET', `/grocery/item-provenance/${encodeURIComponent(itemName)}?meal_plan_id=${planId}`),
-    getStaples: (planId) => request('GET', `/grocery/staples?meal_plan_id=${planId}`),
   },
 
   chat: {
@@ -92,15 +81,15 @@ export const api = {
   },
 
   vrat: {
-    getCalendar: (memberId) => request('GET', `/vrat/calendar${memberId ? `?member_id=${memberId}` : ''}`),
+    getTypes: () => request('GET', '/vrat/types'),
+    getRules: (vratType) => request('GET', `/vrat/rules/${encodeURIComponent(vratType)}`),
+    getCalendar: (memberId) => request('GET', `/vrat/calendar?member_id=${memberId}`),
     addEntry: (data) => request('POST', '/vrat/calendar', data),
     updateEntry: (id, data) => request('PUT', `/vrat/calendar/${id}`, data),
     deleteEntry: (id) => request('DELETE', `/vrat/calendar/${id}`),
-    getGuidance: (vratType) => request('GET', `/vrat/guidance?type=${encodeURIComponent(vratType)}`),
+    getActive: (memberId, dateStr) => request('GET', `/vrat/active?member_id=${memberId}${dateStr ? `&date=${dateStr}` : ''}`),
+    getUpcoming: (memberId) => request('GET', `/vrat/upcoming?member_id=${memberId}`),
   },
 
-  voice: {
-    stt: (formData) => uploadFile('/voice/stt', formData),
-    tts: (data) => request('POST', '/voice/tts', data),
-  },
+  health: () => request('GET', '/health'),
 }
