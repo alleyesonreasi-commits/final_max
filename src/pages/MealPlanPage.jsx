@@ -6,7 +6,7 @@ import {
   ChefHat, Wallet, Calendar, Pencil, CheckCircle2,
   Loader2, Users, RefreshCw, ShoppingCart, ArrowRight,
   ChevronDown, ChevronUp, Shield, AlertTriangle, Clock,
-  ThumbsUp, ThumbsDown, SkipForward
+  ThumbsUp, ThumbsDown, SkipForward, Star
 } from 'lucide-react'
 
 function getCurrentWeekStart() {
@@ -45,6 +45,50 @@ const chipBase = 'px-4 py-2 rounded-xl text-sm font-semibold border transition-a
 const chipOn  = 'bg-[#00C58A] text-white border-[#00C58A]'
 const chipOff = 'bg-white/60 text-slate-600 border-white/50 hover:bg-white'
 
+function StarRating({ rating, tags, feedbackTags, onRate, onTagToggle }) {
+  const [showTags, setShowTags] = useState(false)
+
+  return (
+    <div className="mt-3 pt-3 border-t border-white/40" onClick={e => e.stopPropagation()}>
+      <div className="flex items-center gap-2">
+        <p className="text-[10px] text-slate-400 font-semibold mr-1">Rate:</p>
+        {[1,2,3,4,5].map(star => (
+          <button key={star}
+            onClick={e => {
+              e.preventDefault()
+              onRate(star)
+              if (star <= 2 || star >= 4) setShowTags(true)
+            }}
+            className="transition-transform hover:scale-125 active:scale-90">
+            <Star size={20}
+              className={star <= rating ? 'text-amber-400 fill-amber-400' : 'text-slate-300'}
+              strokeWidth={1.5} />
+          </button>
+        ))}
+        {rating > 0 && (
+          <span className="text-xs font-bold text-amber-500 ml-1">{rating}/5</span>
+        )}
+      </div>
+      {(showTags || (tags && tags.length > 0)) && rating > 0 && (
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {feedbackTags.map(tag => {
+            const on = (tags || []).includes(tag.id)
+            return (
+              <button key={tag.id}
+                onClick={e => { e.preventDefault(); onTagToggle(tag.id) }}
+                className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition-all ${
+                  on ? 'bg-amber-100 text-amber-700 border-amber-300' : 'bg-white/50 text-slate-400 border-white/40'
+                }`}>
+                {tag.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const Bg = () => (
   <div className="fixed inset-0 -z-10 overflow-hidden">
     <div className="absolute inset-0 bg-gradient-to-br from-[#f0fdf9] via-[#e8f8ff] to-[#f5f0ff]"/>
@@ -77,6 +121,18 @@ export default function MealPlanPage() {
   const pollRef = useRef(null)
   useEffect(() => { if (user) load() }, [user])
 
+  const FEEDBACK_TAGS = [
+    { id: 'too_spicy', label: '🌶️ Too Spicy' },
+    { id: 'too_bland', label: '😐 Too Bland' },
+    { id: 'too_heavy', label: '🫃 Too Heavy' },
+    { id: 'too_light', label: '🪶 Too Light' },
+    { id: 'loved_it', label: '😍 Loved It' },
+    { id: 'kid_refused', label: '👶 Kid Refused' },
+    { id: 'took_too_long', label: '⏰ Took Too Long' },
+    { id: 'great_taste', label: '👨‍🍳 Great Taste' },
+    { id: 'too_oily', label: '🫒 Too Oily' },
+  ]
+
   async function loadFeedback(planId) {
     try {
       const { data: rows } = await supabase
@@ -89,20 +145,27 @@ export default function MealPlanPage() {
     } catch (_) {}
   }
 
-  async function submitFeedback(dayIndex, mealType, liked, skipReason) {
+  async function submitStarRating(dayIndex, mealType, rating, recipeName, dayName, tags = []) {
     const key = `${dayIndex}_${mealType}`
-    const payload = {
-      family_id: family?.id,
-      meal_plan_id: mealPlan?.id,
-      day_index: dayIndex,
-      meal_type: mealType,
-      liked: skipReason ? null : liked,
-      skip_reason: skipReason || null,
-    }
-    setFeedback(prev => ({ ...prev, [key]: { liked: payload.liked, skip_reason: payload.skip_reason } }))
+    setFeedback(prev => ({ ...prev, [key]: { ...prev[key], rating, feedback_tags: tags, liked: rating >= 4 } }))
     try {
-      await supabase.from('meal_feedback').upsert(payload, {
-        onConflict: 'family_id,meal_plan_id,day_index,meal_type'
+      const { data: { session } } = await supabase.auth.getSession()
+      await fetch('/api/meals/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({
+          family_id: family?.id,
+          meal_plan_id: mealPlan?.id,
+          day_index: dayIndex,
+          day_name: dayName || '',
+          meal_type: mealType,
+          recipe_name: recipeName || '',
+          rating,
+          feedback_tags: tags,
+        }),
       })
     } catch (_) {}
   }
@@ -816,15 +879,16 @@ export default function MealPlanPage() {
             const meal = dayData.meals?.[mealType]
             if (!meal?.recipeName) return null
             return (
-              <button key={mealType} onClick={() => navigate('/recipe', {
+              <div key={mealType}
+                className={`${glass} p-5 w-full text-left hover:scale-[1.01] active:scale-[0.99] transition-all duration-200 cursor-pointer`}
+                onClick={() => navigate('/recipe', {
                   state: {
                     mealName: meal.recipeName,
                     memberPlates: meal.memberPlates || {},
                     dayName: dayData.dayName || '',
                     mealType,
                   }
-                })}
-                className={`${glass} p-5 w-full text-left hover:scale-[1.01] active:scale-[0.99] transition-all duration-200`}>
+                })}>
                 <div className="flex items-center justify-between mb-3">
                   <div>
                     <span className="text-[10px] font-black text-[#00C58A] uppercase tracking-widest">{mealType}</span>
@@ -857,45 +921,23 @@ export default function MealPlanPage() {
                     🌙 {dayData.fastingMembers.join(', ')} fasting — {dayData.fastingMealSuggestion}
                   </p>
                 )}
-                {(() => {
-                  const key = `${activeDay}_${mealType}`
-                  const current = feedback[key]
-                  return (
-                    <div className="flex items-center gap-2 mt-3 pt-3 border-t border-white/40"
-                      onClick={e => e.stopPropagation()}>
-                      <p className="text-[10px] text-slate-400 font-semibold mr-1">Rate this meal:</p>
-                      {[
-                        { icon: '👍', label: 'Liked', value: true },
-                        { icon: '👎', label: "Didn't like", value: false },
-                        { icon: '⏭️', label: 'Skipped', value: null },
-                      ].map(({ icon, label, value }) => {
-                        const isActive = value === null
-                          ? current?.skip_reason !== undefined && current?.skip_reason !== null
-                          : current?.liked === value
-                        return (
-                          <button
-                            key={label}
-                            disabled={feedbackSaving[key]}
-                            onClick={async (e) => {
-                              e.preventDefault()
-                              setFeedbackSaving(prev => ({ ...prev, [key]: true }))
-                              await submitFeedback(activeDay, mealType, value, value === null ? 'skipped' : null)
-                              setFeedbackSaving(prev => ({ ...prev, [key]: false }))
-                            }}
-                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                              isActive
-                                ? 'bg-[#00C58A] text-white border-[#00C58A]'
-                                : 'bg-white/60 text-slate-500 border-white/50 hover:border-[#00C58A]/40'
-                            } disabled:opacity-50`}>
-                            <span>{icon}</span>
-                            <span className="hidden sm:inline">{label}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )
-                })()}
-              </button>
+                <StarRating
+                  rating={feedback[`${activeDay}_${mealType}`]?.rating || 0}
+                  tags={feedback[`${activeDay}_${mealType}`]?.feedback_tags || []}
+                  feedbackTags={FEEDBACK_TAGS}
+                  onRate={star => {
+                    const currentTags = feedback[`${activeDay}_${mealType}`]?.feedback_tags || []
+                    submitStarRating(activeDay, mealType, star, meal.recipeName, dayData?.dayName, currentTags)
+                  }}
+                  onTagToggle={tagId => {
+                    const key = `${activeDay}_${mealType}`
+                    const currentTags = feedback[key]?.feedback_tags || []
+                    const next = currentTags.includes(tagId) ? currentTags.filter(t => t !== tagId) : [...currentTags, tagId]
+                    const currentRating = feedback[key]?.rating || 3
+                    submitStarRating(activeDay, mealType, currentRating, meal.recipeName, dayData?.dayName, next)
+                  }}
+                />
+              </div>
             )
           }) : (
             <div className={`${glass} p-8 text-center text-slate-400`}>

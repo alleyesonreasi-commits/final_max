@@ -22,6 +22,7 @@ const FoodScannerPage = lazy(() => import('./pages/FoodScannerPage'))
 const PantryScanPage = lazy(() => import('./pages/PantryScanPage'))
 const LeftoverPage = lazy(() => import('./pages/LeftoverPage'))
 const VratCalendar = lazy(() => import('./pages/VratCalendar'))
+const LearningProfilePage = lazy(() => import('./pages/LearningProfilePage'))
 
 function PageLoader() {
   return (
@@ -70,6 +71,7 @@ export default function App() {
             <Route path="/pantry-scan" element={<P><PantryScanPage /></P>} />
             <Route path="/leftovers" element={<P><LeftoverPage /></P>} />
             <Route path="/vrat-calendar" element={<P><VratCalendar /></P>} />
+            <Route path="/learning" element={<P><LearningProfilePage /></P>} />
 
             <Route path="/" element={<CatchAll />} />
             <Route path="*" element={<CatchAll />} />

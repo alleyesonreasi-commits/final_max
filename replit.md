@@ -145,3 +145,39 @@ All 8 rubric gaps from the 100/100 Technical Manual have been implemented:
 6. **OBMP All-Plates View** — MealCard shows all family members' plate modifications when expanded
 7. **T1D Carb Floor** — Type 1 diabetes gets MINIMUM carb floor (vs T2D carb ceiling) in plate_modifier.py
 8. **Impact Stats** — Dashboard shows 4-tile impact card with India nutrition statistics and tagline
+
+## BIC Manual G2–G9 Implementation (April 2026)
+Complete implementation of all remaining BIC Technical Manual gaps:
+
+### G2 — Hardened Chat System Prompt
+- **File**: `prompts/nutritionist_system.txt`
+- Identity lock (prevents prompt injection), ICMR clinical protocols per condition (Diabetes, Hypertension, Anaemia, PCOS, Thyroid, CKD, Pregnancy, Lactation), medication-food interaction rules (Metformin, Levothyroxine, Warfarin, Insulin, etc.), response format rules
+
+### G3 — Fridge-to-Recipe Scan
+- **File**: `routes/pantry_scanner.py` — POST `/api/recipe-gen/from-fridge-scan`
+- AI-powered fridge photo analysis → ingredient detection → 3-4 recipe suggestions with nutritional info, missing ingredients, and ICMR notes. Family context injection (region, dietary baseline, health conditions, allergies).
+
+### G9-A — Preference Profile Backend
+- **File**: `routes/feedback.py` — POST `/api/meals/feedback`, GET `/api/meals/preference-profile`
+- Star ratings (1-5), feedback tags (too_spicy, too_bland, too_heavy, etc.), preference profile aggregation (loved/avoided recipes, ingredient preferences, spice preference, slot compliance, adherence %)
+
+### G9-B — Preference Injection into Meal Generation
+- **File**: `routes/meal_plan.py` — generate endpoint injects `FAMILY PREFERENCE PROFILE` block
+- Loved recipes included as similar, disliked recipes blacklisted, tag-based preferences (oil, heaviness, speed, kid-friendliness), spice level preference
+
+### G9-C — Star Rating UI
+- **File**: `src/pages/MealPlanPage.jsx` — `StarRating` component
+- 5-star rating widget on each meal card, feedback tag chips (toggle), instant API submission, visual feedback
+
+### G9-D — Learning Profile Page
+- **File**: `src/pages/LearningProfilePage.jsx`, route `/learning`
+- Learning Strength bar, Loved/Avoided recipe lists, Ingredient preferences, Spice preference bar, Meal slot compliance bars, Adherence donut chart, "How AI Adapts" flow explainer, empty state guidance
+
+### Navigation Update
+- **File**: `src/components/BottomNav.jsx` — "AI Learns" (Brain icon) replaces "Grocery" in bottom nav
+- **File**: `src/App.jsx` — Route `/learning` added
+
+### Database Migration Required
+- **File**: `supabase/migration_g9_feedback_columns.sql`
+- Adds `day_name`, `recipe_name`, `feedback_tags` columns to `meal_feedback` table
+- Backend handles missing columns gracefully (fallback to basic columns)

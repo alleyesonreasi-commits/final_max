@@ -20,10 +20,11 @@ def create_app() -> Flask:
     from routes.profile import profile_bp
     from routes.voice import voice_bp
     from routes.demo import demo_bp
+    from routes.feedback import feedback_bp
 
     for bp in [meal_bp, feed_bp, rebalance_bp, chat_bp,
                scanner_bp, grocery_bp, vrat_bp, profile_bp,
-               voice_bp, demo_bp]:
+               voice_bp, demo_bp, feedback_bp]:
         app.register_blueprint(bp)
 
     @app.route("/api/health")

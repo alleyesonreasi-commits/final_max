@@ -1,11 +1,11 @@
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Home, UtensilsCrossed, MessageCircle, ShoppingCart, User } from 'lucide-react'
+import { Home, UtensilsCrossed, MessageCircle, Brain, User } from 'lucide-react'
 
 const NAV_ITEMS = [
   { path: '/daily-feed', icon: Home,            label: 'Home'    },
   { path: '/meal-plan',  icon: UtensilsCrossed, label: 'Meals'   },
   { path: '/chat',       icon: MessageCircle,   label: 'AI Chat' },
-  { path: '/grocery',    icon: ShoppingCart,    label: 'Grocery' },
+  { path: '/learning',   icon: Brain,           label: 'AI Learns'},
   { path: '/profile',    icon: User,            label: 'Profile' },
 ]
 

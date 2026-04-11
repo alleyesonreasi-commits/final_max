@@ -213,6 +213,43 @@ def generate_meal_plan():
     vrat_str = "\n".join(vrat_notes) if vrat_notes else "  None"
     lang_name = SUPPORTED_LANGUAGES.get(language, "English")
 
+    preference_block = ""
+    try:
+        sb = get_supabase()
+        try:
+            pref_res = sb.table("meal_feedback").select("*").eq("family_id", family_id).execute()
+        except Exception:
+            pref_res = sb.table("meal_feedback").select("id,family_id,meal_plan_id,day_index,meal_type,rating,liked").eq("family_id", family_id).execute()
+        pref_rows = pref_res.data or []
+        if pref_rows:
+            loved = [r["recipe_name"] for r in pref_rows if r.get("rating", 0) >= 4 and r.get("recipe_name")]
+            avoided = [r["recipe_name"] for r in pref_rows if r.get("rating", 0) <= 2 and r.get("recipe_name")]
+            all_tags = {}
+            for r in pref_rows:
+                for t in (r.get("feedback_tags") or []):
+                    all_tags[t] = all_tags.get(t, 0) + 1
+            spice_mild = sum(1 for r in pref_rows if "too_spicy" in (r.get("feedback_tags") or []))
+            spice_hot = sum(1 for r in pref_rows if "too_bland" in (r.get("feedback_tags") or []))
+            spice_pref = "mild" if spice_mild > spice_hot else ("spicy" if spice_hot > spice_mild else "medium")
+
+            parts = []
+            if loved:
+                parts.append(f"Family LOVED these recipes (include similar): {', '.join(loved[:8])}")
+            if avoided:
+                parts.append(f"Family DISLIKED these recipes (NEVER repeat): {', '.join(avoided[:8])}")
+            if all_tags.get("too_heavy", 0) >= 2:
+                parts.append("Family finds heavy dishes unpleasant — prefer lighter meals")
+            if all_tags.get("too_oily", 0) >= 2:
+                parts.append("Family dislikes oily food — use minimal oil")
+            if all_tags.get("took_too_long", 0) >= 2:
+                parts.append("Family prefers quick-cook recipes (under 30 min)")
+            if all_tags.get("kid_refused", 0) >= 2:
+                parts.append("Children are picky — include kid-friendly options")
+            parts.append(f"Family spice preference: {spice_pref}")
+            preference_block = "\n\nFAMILY PREFERENCE PROFILE (from past meal ratings):\n" + "\n".join(f"  - {p}" for p in parts)
+    except Exception:
+        pass
+
     planner_base = _load_planner_prompt()
 
     prompt = f"""{planner_base}
@@ -241,6 +278,7 @@ VRAT CONSTRAINTS:
 {vrat_str}
 
 SPECIAL REQUEST: {special_request or 'None'}
+{preference_block}
 
 RESPONSE LANGUAGE: {lang_name} (text values only; JSON keys remain English)
 
