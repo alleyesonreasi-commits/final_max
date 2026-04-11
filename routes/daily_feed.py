@@ -2,17 +2,15 @@ import json
 import os
 from datetime import date
 from flask import Blueprint, request, jsonify
-import anthropic
 from db.connection import get_supabase
 from db.members import get_member_by_id
 from db.consumption import get_todays_summary
 from engine.language_middleware import inject_language, SUPPORTED_LANGUAGES
 from engine.vrat_engine import get_active_vrat
+from engine.ai_client import generate_text
 from middleware.auth import require_auth, get_authenticated_user_id, verify_member_ownership
 
 feed_bp = Blueprint("daily_feed", __name__)
-
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
 
 
 @feed_bp.route("/api/daily-feed", methods=["GET"])
@@ -150,12 +148,7 @@ Return ONLY valid JSON. No markdown."""
     prompt = inject_language(prompt, language)
 
     try:
-        response = client.messages.create(
-            model="claude-sonnet-4-20250514",
-            max_tokens=3000,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw_text = response.content[0].text.strip()
+        raw_text = generate_text(prompt=prompt, max_tokens=3000)
         clean_text = raw_text.replace("```json", "").replace("```", "").strip()
 
         try:
@@ -169,7 +162,7 @@ Return ONLY valid JSON. No markdown."""
     if needs_tiffin and tiffin_lunch:
         try:
             from engine.tiffin_optimizer import generate_tiffin_card
-            tiffin_card = generate_tiffin_card(tiffin_lunch, member, language, client)
+            tiffin_card = generate_tiffin_card(tiffin_lunch, member, language)
             feed_data["tiffin_box"] = tiffin_card
         except Exception as e:
             print(f"[Feed] Warning: Tiffin card generation failed: {e}")

@@ -2,15 +2,13 @@ import json
 import os
 import base64
 from flask import Blueprint, request, jsonify
-import anthropic
 from db.connection import get_supabase
 from db.pantry import upsert_pantry_items
 from engine.language_middleware import inject_language, SUPPORTED_LANGUAGES
+from engine.ai_client import generate_with_image
 from middleware.auth import require_auth, get_authenticated_user_id, verify_family_ownership
 
 scanner_bp = Blueprint("pantry_scanner", __name__)
-
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
 
 MAX_FILE_SIZE = 5 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -54,40 +52,21 @@ def scan_pantry():
     system_prompt = inject_language(system_prompt, language)
 
     try:
-        response = client.messages.create(
-            model="claude-sonnet-4-20250514",
+        scan_prompt = f"Identify all food items in this image. Respond in {lang_name}. Return ONLY JSON."
+        raw = generate_with_image(
+            prompt=scan_prompt,
+            image_b64=b64_image,
+            mime_type=media_type,
             max_tokens=2000,
-            system=system_prompt,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": media_type,
-                                "data": b64_image,
-                            },
-                        },
-                        {
-                            "type": "text",
-                            "text": f"Identify all food items in this image. Respond in {lang_name}. Return ONLY JSON.",
-                        },
-                    ],
-                }
-            ],
+            system_prompt=system_prompt,
         )
-
-        raw = response.content[0].text.strip().replace("```json", "").replace("```", "").strip()
+        raw = raw.replace("```json", "").replace("```", "").strip()
 
         try:
             scan_result = json.loads(raw)
         except json.JSONDecodeError:
             scan_result = {"items_detected": [], "error": "Could not parse scan results", "raw": raw[:300]}
 
-    except anthropic.BadRequestError as e:
-        return jsonify({"error": f"Image could not be processed: {str(e)}"}), 400
     except Exception as e:
         return jsonify({"error": f"Scan failed: {str(e)}"}), 500
 
@@ -147,27 +126,12 @@ If you cannot identify the food clearly, return:
 """
 
     try:
-        response = client.messages.create(
-            model="claude-sonnet-4-20250514",
+        raw = generate_with_image(
+            prompt=prompt,
+            image_b64=image_b64,
+            mime_type=mime_type,
             max_tokens=1500,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": mime_type,
-                                "data": image_b64,
-                            },
-                        },
-                        {"type": "text", "text": prompt},
-                    ],
-                }
-            ],
         )
-        raw = response.content[0].text.strip()
         raw = raw.replace("```json", "").replace("```", "").strip()
         try:
             result = json.loads(raw)
@@ -181,8 +145,6 @@ If you cannot identify the food clearly, return:
             else:
                 result = {"items": [], "total": {}, "confidence": "low", "raw": raw[:200]}
 
-    except anthropic.BadRequestError as e:
-        return jsonify({"error": f"Image could not be processed: {str(e)}"}), 400
     except Exception as e:
         return jsonify({"error": f"Food scan failed: {str(e)}"}), 500
 

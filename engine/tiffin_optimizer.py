@@ -62,7 +62,7 @@ SEASON_GUIDANCE = {
 }
 
 
-def generate_tiffin_card(lunch_meal: Dict, member: Dict, language: str, client) -> Dict:
+def generate_tiffin_card(lunch_meal: Dict, member: Dict, language: str) -> Dict:
     age = int(member.get("age", 10))
     member_name = member.get("name", "the child")
     dietary_type = member.get("dietary_type", "vegetarian")
@@ -160,12 +160,9 @@ Return this JSON (no markdown):
     prompt = _inject_lang(prompt, language)
 
     try:
-        response = client.messages.create(
-            model="claude-sonnet-4-20250514",
-            max_tokens=800,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw = response.content[0].text.strip().replace("```json", "").replace("```", "").strip()
+        from engine.ai_client import generate_text
+        raw = generate_text(prompt=prompt, max_tokens=800)
+        raw = raw.replace("```json", "").replace("```", "").strip()
         return json.loads(raw)
     except Exception as e:
         return {"error": f"Could not generate tiffin card: {str(e)}"}

@@ -2,7 +2,6 @@ import json
 import os
 from datetime import date
 from flask import Blueprint, request, jsonify
-import anthropic
 from db.connection import get_supabase
 from db.members import get_member_by_id
 from db.meal_plans import get_today_meals
@@ -11,11 +10,10 @@ from engine.rebalancer import (
     build_rebalance_ai_prompt,
 )
 from engine.language_middleware import inject_language
+from engine.ai_client import generate_text
 from middleware.auth import require_auth, get_authenticated_user_id, verify_member_ownership
 
 rebalance_bp = Blueprint("rebalance", __name__)
-
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
 
 STATUS_MAP = {
     "eaten": SlotStatus.EATEN,
@@ -125,12 +123,8 @@ def log_and_adjust():
             ai_prompt = build_rebalance_ai_prompt(result, remaining_slots, member, language)
             ai_prompt = inject_language(ai_prompt, language)
 
-            response = client.messages.create(
-                model="claude-sonnet-4-20250514",
-                max_tokens=1000,
-                messages=[{"role": "user", "content": ai_prompt}],
-            )
-            raw = response.content[0].text.strip().replace("```json", "").replace("```", "").strip()
+            raw_response = generate_text(prompt=ai_prompt, max_tokens=1000)
+            raw = raw_response.replace("```json", "").replace("```", "").strip()
             try:
                 suggestions = json.loads(raw)
                 result["ai_suggestions"] = suggestions

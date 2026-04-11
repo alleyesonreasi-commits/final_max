@@ -15,12 +15,13 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 
 ### Backend (Python/Flask — NEW)
 - **Framework**: Flask 3.x with Flask-CORS
-- **AI Provider**: Anthropic Claude (`claude-sonnet-4-20250514`) — replaced Gemini
+- **AI Provider**: Google Gemini (`gemini-2.0-flash`) via `google-genai` SDK
 - **Entry Point**: `main.py` (Flask app factory pattern)
 - **Dev Port**: 5001 (Vite on 5000 proxies `/api` → Flask on 5001)
 - **Prod Port**: 5000 (gunicorn serves Flask + dist/ static files)
 
 **Engine Modules** (`engine/`):
+- `ai_client.py` — Centralized Gemini API client (generate_text, generate_with_image); all routes import from here
 - `icmr_constants.py` — ICMR calorie/protein RDA tables, GI tables, clinical rules, medication rules
 - `conflict_detector.py` — 6-level conflict detection (allergy → preferences)
 - `plate_modifier.py` — One Base Many Plates per-member modifications
@@ -81,7 +82,7 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 
 ### Backend (Python)
 - flask, flask-cors — Web framework
-- anthropic — Claude AI SDK (model: `claude-sonnet-4-20250514`)
+- google-genai — Gemini AI SDK (model: `gemini-2.0-flash`)
 - supabase — Database client
 - python-dotenv — Environment variable loading
 - Pillow — Image processing for pantry scanner
@@ -91,7 +92,7 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 - React 19, Vite, Tailwind CSS v4, Zustand
 
 ### Environment Variables (Secrets)
-- `ANTHROPIC_API_KEY` — Claude API key
+- `GEMINI_API_KEY` — Google Gemini API key
 - `SUPABASE_URL` / `VITE_SUPABASE_URL` — Supabase project URL
 - `SUPABASE_SERVICE_KEY` — Service role key (backend only)
 - `SUPABASE_ANON_KEY` / `VITE_SUPABASE_ANON_KEY` — Anon key (used for auth verification + frontend)
@@ -99,7 +100,7 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 
 ## Key Architecture Decisions
 1. **Deterministic Grocery Lists**: `grocery_extractor.py` uses ZERO AI — extracts directly from meal plan JSON ingredients arrays. This is provable to jury and eliminates hallucination.
-2. **Language Injection Pattern**: Every Claude prompt passes through `inject_language()` as the last step before API call, ensuring all user-visible text is in the selected language.
+2. **Language Injection Pattern**: Every AI prompt passes through `inject_language()` as the last step before API call, ensuring all user-visible text is in the selected language.
 3. **Clinical Safety**: ICMR rules, medication interactions, and allergy constraints are deterministic engine logic — never delegated to AI.
 4. **Shared Family Meals**: One base recipe per meal slot with per-member plate modifications (One Base Many Plates pattern).
 5. **Meal Plan JSON**: Every meal includes `ingredients[]` array with `is_staple` flags — enables deterministic grocery extraction.
@@ -136,7 +137,7 @@ All frontend API calls have been aligned with the actual Flask backend routes:
 
 ## BIC Grand Finale Fixes (April 2026)
 All 8 rubric gaps from the 100/100 Technical Manual have been implemented:
-1. **Food Scan endpoint** (`/api/nutrition/food-scan`) — Claude Vision macro analysis for FoodScannerPage
+1. **Food Scan endpoint** (`/api/nutrition/food-scan`) — Gemini Vision macro analysis for FoodScannerPage
 2. **Sarvam Voice STT/TTS** (`/api/voice/stt`, `/api/voice/tts`) — Hindi/regional voice input in ChatPage
 3. **Harmony Score** — Deterministic `compute_harmony_breakdown()` with tier, deductions[], additions[]
 4. **Generation Status Messages** — 14-step timed status ticker during meal plan generation

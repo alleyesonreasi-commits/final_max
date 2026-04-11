@@ -2,7 +2,6 @@ import json
 import os
 from datetime import date, timedelta
 from flask import Blueprint, request, jsonify
-import anthropic
 from db.connection import get_supabase
 from db.members import get_family_by_user_id, get_members_for_family
 from engine.icmr_constants import get_icmr_calorie_target, parse_medications, generate_medication_directives
@@ -10,11 +9,10 @@ from engine.conflict_detector import detect_conflicts
 from engine.plate_modifier import compute_member_modifiers
 from engine.language_middleware import inject_language, SUPPORTED_LANGUAGES
 from engine.vrat_engine import get_active_vrat, get_vrat_prompt_addition
+from engine.ai_client import generate_text
 from middleware.auth import require_auth, get_authenticated_user_id
 
 meal_bp = Blueprint("meal_plan", __name__)
-
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
 
 
 def compute_harmony_breakdown(conflicts, members, plan_score):
@@ -297,12 +295,7 @@ Return ONLY valid JSON. No markdown fences. No explanation."""
     prompt = inject_language(prompt, language)
 
     try:
-        response = client.messages.create(
-            model="claude-sonnet-4-20250514",
-            max_tokens=8000,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw_text = response.content[0].text.strip()
+        raw_text = generate_text(prompt=prompt, max_tokens=8000)
         clean = raw_text.replace("```json", "").replace("```", "").strip()
 
         try:
@@ -317,8 +310,6 @@ Return ONLY valid JSON. No markdown fences. No explanation."""
             else:
                 return jsonify({"error": "Could not parse meal plan", "raw": clean[:500]}), 500
 
-    except anthropic.BadRequestError as e:
-        return jsonify({"error": f"AI request failed: {str(e)}"}), 400
     except Exception as e:
         return jsonify({"error": f"Meal plan generation failed: {str(e)}"}), 500
 

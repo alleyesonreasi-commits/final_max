@@ -2,16 +2,14 @@ import json
 import os
 from datetime import date
 from flask import Blueprint, request, jsonify
-import anthropic
 from db.connection import get_supabase
 from db.members import get_member_by_id, get_family_by_user_id
 from db.consumption import build_live_context_block
 from engine.language_middleware import inject_language, SUPPORTED_LANGUAGES, detect_language_from_text
+from engine.ai_client import generate_text
 from middleware.auth import require_auth, get_authenticated_user_id, verify_member_ownership
 
 chat_bp = Blueprint("chat", __name__)
-
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
 
 
 def _load_system_prompt():
@@ -108,13 +106,12 @@ FAMILY CONTEXT:
     messages.append({"role": "user", "content": message})
 
     try:
-        response = client.messages.create(
-            model="claude-sonnet-4-20250514",
+        reply = generate_text(
+            prompt=None,
             max_tokens=600,
-            system=system_prompt,
+            system_prompt=system_prompt,
             messages=messages,
         )
-        reply = response.content[0].text.strip()
     except Exception as e:
         return jsonify({"error": f"Chat failed: {str(e)}"}), 500
 

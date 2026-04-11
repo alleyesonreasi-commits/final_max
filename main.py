@@ -31,8 +31,8 @@ def create_app() -> Flask:
         return jsonify({
             "status": "ok",
             "backend": "flask",
-            "ai_provider": "anthropic_claude",
-            "anthropic": "configured" if os.getenv("ANTHROPIC_API_KEY") else "MISSING",
+            "ai_provider": "google_gemini",
+            "gemini": "configured" if os.getenv("GEMINI_API_KEY") else "MISSING",
             "supabase": "configured" if os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL") else "MISSING",
             "sarvam": "configured" if os.getenv("SARVAM_API_KEY") else "not_configured",
         })

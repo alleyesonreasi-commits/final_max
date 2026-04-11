@@ -10,9 +10,7 @@ def fetch_current_mandi_prices(
     vegetables: List[str],
     state: Optional[str] = None,
 ) -> Dict:
-    import anthropic
-
-    client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
+    from engine.ai_client import generate_text
 
     veg_list = ", ".join(vegetables[:12])
     location = f"{city}, {state}" if state else city
@@ -50,18 +48,7 @@ If you cannot find prices for a specific item, use 0 for that item.
 Return ONLY valid JSON. No markdown. No extra text."""
 
     try:
-        response = client.messages.create(
-            model="claude-sonnet-4-20250514",
-            max_tokens=1000,
-            tools=[{"type": "web_search_20250305", "name": "web_search"}],
-            messages=[{"role": "user", "content": prompt}],
-        )
-
-        full_text = ""
-        for block in response.content:
-            if hasattr(block, "text"):
-                full_text += block.text
-
+        full_text = generate_text(prompt=prompt, max_tokens=1000, enable_search=True)
         clean = full_text.replace("```json", "").replace("```", "").strip()
 
         json_match = re.search(r"\{.*\}", clean, re.DOTALL)
