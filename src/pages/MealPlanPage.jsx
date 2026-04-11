@@ -197,7 +197,16 @@ export default function MealPlanPage() {
 
   async function saveBudget() {
     const amt = parseFloat(budgetInput)
-    if (!amt || amt < 500) { setError('Enter a valid monthly budget (minimum ₹500)'); return }
+    if (!amt || amt <= 0) { setError('Please enter a valid budget amount.'); return }
+    const memberCount = members.length || 1
+    const minPerPerson = 1500
+    const minBudget = minPerPerson * memberCount
+    const days = getDaysInCurrentMonth()
+    const perPersonPerDay = Math.round(amt / memberCount / days)
+    if (amt < minBudget) {
+      setError(`₹${amt.toLocaleString('en-IN')} is too low for ${memberCount} member${memberCount > 1 ? 's' : ''}. That's only ₹${perPersonPerDay}/person/day — not enough for basic nutrition. Minimum recommended: ₹${minBudget.toLocaleString('en-IN')}/month (₹${minPerPerson}/person).`)
+      return
+    }
     setError('')
     const days        = getDaysInCurrentMonth()
     const staples     = Math.round(amt * 0.40)
@@ -405,17 +414,32 @@ export default function MealPlanPage() {
             onChange={e => setBudgetInput(e.target.value)}
             className="w-full pl-9 pr-4 py-3.5 rounded-2xl border border-white/50 bg-white/60 text-slate-800 font-bold text-xl focus:outline-none focus:ring-2 focus:ring-[#00C58A]/40"/>
         </div>
-        {budgetInput && parseFloat(budgetInput) > 0 && (
-          <div className="bg-white/40 rounded-2xl p-4 mb-5 grid grid-cols-3 gap-3 text-center">
-            {[['Staples',0.40],['Perishables',0.50],['Buffer',0.10]].map(([l,p]) => (
-              <div key={l}>
-                <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide">{l}</p>
-                <p className="text-sm font-black text-slate-800">{fmt(parseFloat(budgetInput)*p)}</p>
-                <p className="text-[10px] text-slate-400">{p*100}%</p>
-              </div>
-            ))}
-          </div>
-        )}
+        {budgetInput && parseFloat(budgetInput) > 0 && (() => {
+          const amt = parseFloat(budgetInput)
+          const mc = members.length || 1
+          const ppd = Math.round(amt / mc / getDaysInCurrentMonth())
+          const isLow = amt < 1500 * mc
+          const isModest = !isLow && ppd < 80
+          return <>
+            <div className="bg-white/40 rounded-2xl p-4 mb-4 grid grid-cols-3 gap-3 text-center">
+              {[['Staples',0.40],['Perishables',0.50],['Buffer',0.10]].map(([l,p]) => (
+                <div key={l}>
+                  <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide">{l}</p>
+                  <p className="text-sm font-black text-slate-800">{fmt(amt*p)}</p>
+                  <p className="text-[10px] text-slate-400">{p*100}%</p>
+                </div>
+              ))}
+            </div>
+            <div className={`rounded-2xl p-3 mb-5 text-center ${isLow ? 'bg-red-50 border border-red-200' : isModest ? 'bg-amber-50 border border-amber-200' : 'bg-emerald-50 border border-emerald-200'}`}>
+              <p className={`text-xs font-bold ${isLow ? 'text-red-600' : isModest ? 'text-amber-600' : 'text-emerald-600'}`}>
+                ₹{ppd}/person/day for {mc} member{mc > 1 ? 's' : ''}
+              </p>
+              <p className={`text-[10px] mt-0.5 ${isLow ? 'text-red-400' : isModest ? 'text-amber-400' : 'text-emerald-400'}`}>
+                {isLow ? '⚠️ Too low for basic nutrition' : isModest ? '⚡ Tight but manageable — simple meals' : '✅ Good budget for balanced meals'}
+              </p>
+            </div>
+          </>
+        })()}
         {error && <p className="text-red-500 text-sm mb-3 font-medium">{error}</p>}
         <button onClick={saveBudget} className={btnGreen + ' w-full text-base py-4'}>
           Confirm Budget &amp; Continue →
