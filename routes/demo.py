@@ -8,13 +8,13 @@ DEMO_EMAIL = "demo@nutrinext.in"
 DEMO_PASSWORD = "Demo@BIC2026"
 
 SHARMA_FAMILY = {
-    "name": "Sharma Family",
     "state_region": "Maharashtra",
     "language_preference": "Hindi",
     "household_dietary_baseline": "mixed",
     "meals_per_day": "3_meals_snacks",
     "cooking_skill_level": "intermediate",
     "appliances": ["gas_stove", "pressure_cooker", "mixer_grinder", "microwave"],
+    "pincode": "400001",
 }
 
 SHARMA_MEMBERS = [
@@ -126,6 +126,8 @@ def quick_login():
         if not fam_res.data:
             fam_data = {**SHARMA_FAMILY, "user_id": user_id}
             fam_insert = supabase.table("families").insert(fam_data).execute()
+            if not fam_insert.data:
+                return jsonify({"error": "Failed to seed demo family"}), 500
             family_id = fam_insert.data[0]["id"]
 
             for member in SHARMA_MEMBERS:
@@ -135,7 +137,10 @@ def quick_login():
         else:
             family_id = fam_res.data[0]["id"]
     except Exception as e:
-        print(f"[Demo] Family seed warning: {e}")
+        import traceback
+        print(f"[Demo] Family seed ERROR: {e}")
+        traceback.print_exc()
+        return jsonify({"error": f"Demo family setup failed: {str(e)}"}), 500
 
     try:
         auth_resp2 = supabase.auth.sign_in_with_password({

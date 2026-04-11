@@ -361,7 +361,11 @@ export default function Dashboard() {
         .eq('user_id', user.id)
         .order('created_at', { ascending: false }).limit(1)
       if (e1) throw e1
-      if (!fams || fams.length === 0) { navigate('/family-setup', { replace: true }); return }
+      if (!fams || fams.length === 0) {
+        if (!user?.user_metadata?.profile_complete) { navigate('/family-setup', { replace: true }) }
+        else { setError('Family profile not found.') }
+        setLoading(false); return
+      }
       const fam = fams[0]
       setFamily(fam)
 

@@ -79,7 +79,12 @@ export default function DailyFeed() {
         .order('created_at', { ascending: false }).limit(1)
 
       if (!fams || fams.length === 0) {
-        navigate('/family-setup', { replace: true })
+        if (!user?.user_metadata?.profile_complete) {
+          navigate('/family-setup', { replace: true })
+        } else {
+          setError('Family profile not found. Please check your account setup.')
+        }
+        setLoading(false)
         return
       }
       const fam = fams[0]

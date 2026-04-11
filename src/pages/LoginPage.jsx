@@ -107,18 +107,19 @@ export default function LoginPage() {
           setError('')
           try {
             const res = await fetch('/api/demo/quick-login', { method: 'POST' })
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Demo login failed')
+            const json = await res.json()
+            if (!res.ok) throw new Error(json.error || 'Demo login failed')
             const { supabase } = await import('../lib/supabase')
-            await supabase.auth.setSession({
-              access_token: data.access_token,
-              refresh_token: data.refresh_token,
+            const { data: sessionData, error: sessErr } = await supabase.auth.setSession({
+              access_token: json.access_token,
+              refresh_token: json.refresh_token,
             })
-            const { data: { user } } = await supabase.auth.getUser()
-            if (user && (!user.user_metadata?.profile_complete)) {
+            if (sessErr) throw sessErr
+            if (!sessionData?.user?.user_metadata?.profile_complete) {
               await supabase.auth.updateUser({ data: { profile_complete: true } })
             }
-            navigate('/daily-feed')
+            window.location.href = '/daily-feed'
+            return
           } catch (err) {
             setError(err.message)
           }
