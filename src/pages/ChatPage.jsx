@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
+import { useAppStore } from '../lib/store'
 import {
   Mic, MicOff, Send, Volume2, ArrowLeft,
   Loader2, Sparkles, X
@@ -276,14 +277,22 @@ export default function ChatPage() {
       .map(m => ({ role: m.role, content: m.content }))
 
     try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const store = useAppStore.getState()
       const res = await fetch('/api/chat/message', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+          'X-Language': useLang?.split('-')[0] || store.language || 'en',
+          'X-Member-Id': store.currentMemberId || '',
+        },
         body: JSON.stringify({
           message:       trimmed,
           history:       historyForAPI.slice(0, -1),
           familyContext: buildContext(),
           language:      useLang,
+          member_id:     store.currentMemberId || undefined,
         }),
       })
       const data = await res.json()

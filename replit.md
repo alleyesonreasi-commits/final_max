@@ -31,6 +31,15 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 - `bazaar_price.py` — Real-time mandi price calibration via Claude web search
 - `language_middleware.py` — Universal language injection for 12 Indian languages
 
+**Frontend:**
+- **Frameworks**: React 19, Vite, Tailwind CSS v4.
+- **UI/UX**: Focus on a minimalist, premium design. Features a fixed bottom navigation bar for core functionalities (Home, Meals, AI Chat, Grocery, Profile).
+- **State Management**: Auth state managed via `AuthContext.jsx`. Global app state (language, current member, meals, rebalance alerts) managed via Zustand store (`src/lib/store.js`).
+- **API Client**: `src/lib/api.js` wraps all Flask/Express API calls with automatic `X-Language`, `X-User-Id`, `X-Member-Id` header injection from Zustand store.
+- **Multilingual Support**: `LanguageContext.jsx` and `LanguageSelector.jsx` (pill-style, 11 Indian languages) provide language selection persisted in `localStorage`.
+- **Key Pages**: Daily Feed (main screen, replaces Dashboard as default), Dashboard (preserved), Family Setup, Meal Plan, Recipe Details, Grocery & Pantry (with item provenance panel), AI Chat (with member context injection), User Profile, Clinical Insights, Food Scanner, Pantry Scanner (camera + AI recipe suggestions), Vrat Calendar (fasting schedule management).
+- **BIC 2025 Components**: `MealCard.jsx` (Skip/Eaten/Altered buttons with rebalancer integration), `TiffinBox.jsx` (school lunch card with 5-min morning timeline), `RebalanceAlert.jsx` (orange notification banner for meal adjustments), `LanguageSelector.jsx`.
+
 **API Routes** (`routes/`):
 - `meal_plan.py` — POST `/api/meal-plan/generate`, GET `/api/meal-plan/latest`
 - `daily_feed.py` — GET `/api/daily-feed`

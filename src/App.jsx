@@ -6,6 +6,7 @@ import BottomNav from './components/BottomNav'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
 import Dashboard from './pages/Dashboard'
+import DailyFeed from './pages/DailyFeed'
 import FamilySetup from './pages/FamilySetup'
 import MealPlanPage from './pages/MealPlanPage'
 import ComingSoon from './pages/ComingSoon'
@@ -18,11 +19,12 @@ import RecipesPage from './pages/RecipesPage'
 import FoodScannerPage from './pages/FoodScannerPage'
 import PantryScanPage from './pages/PantryScanPage'
 import LeftoverPage from './pages/LeftoverPage'
+import VratCalendar from './pages/VratCalendar'
 
 function CatchAll() {
   const { user, loading } = useAuth()
   if (loading) return null
-  return <Navigate to={user ? '/dashboard' : '/login'} replace />
+  return <Navigate to={user ? '/daily-feed' : '/login'} replace />
 }
 
 export default function App() {
@@ -34,6 +36,7 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
 
+          <Route path="/daily-feed" element={<ProtectedRoute><><DailyFeed /><BottomNav /></></ProtectedRoute>} />
           <Route path="/dashboard" element={<ProtectedRoute><><Dashboard /><BottomNav /></></ProtectedRoute>} />
 
           <Route
@@ -62,6 +65,7 @@ export default function App() {
           <Route path="/scanner" element={<ProtectedRoute><><FoodScannerPage /><BottomNav /></></ProtectedRoute>} />
           <Route path="/pantry-scan" element={<ProtectedRoute><><PantryScanPage /><BottomNav /></></ProtectedRoute>} />
           <Route path="/leftovers" element={<ProtectedRoute><><LeftoverPage /><BottomNav /></></ProtectedRoute>} />
+          <Route path="/vrat-calendar" element={<ProtectedRoute><><VratCalendar /><BottomNav /></></ProtectedRoute>} />
 
           <Route path="/" element={<CatchAll />} />
           <Route path="*" element={<CatchAll />} />

@@ -44,7 +44,7 @@ const CAT_META = {
 }
 function catMeta(cat) { return CAT_META[cat?.toLowerCase()] || CAT_META.vegetables }
 
-function GroceryItem({ item, checked, onToggle }) {
+function GroceryItem({ item, checked, onToggle, onShowProvenance }) {
   const meta = catMeta(item.category)
   const Icon = meta.icon
   return (
@@ -75,13 +75,31 @@ function GroceryItem({ item, checked, onToggle }) {
           {item.quantity}
           {item.note && ` • ${item.note}`}
         </p>
+        {item.usedIn && item.usedIn.length > 0 && (
+          <div className="flex flex-wrap gap-1 mt-1.5">
+            {item.usedIn.slice(0, 3).map((r, i) => (
+              <span key={i} className="text-[9px] bg-white/60 text-slate-500 px-1.5 py-0.5 rounded-md border border-white/50">
+                {r}
+              </span>
+            ))}
+            {item.usedIn.length > 3 && (
+              <span className="text-[9px] text-slate-400 px-1 py-0.5">+{item.usedIn.length - 3}</span>
+            )}
+          </div>
+        )}
       </div>
+      {onShowProvenance && (
+        <button onClick={(e) => { e.stopPropagation(); onShowProvenance(item.name) }}
+          className="mt-1 shrink-0 text-[10px] font-bold text-[#00C58A] hover:underline">
+          Info
+        </button>
+      )}
     </div>
   )
 }
 
 function Section({ title, subtitle, emoji, items, checkedKeys, onToggle,
-                   totalBudget, loading, onRefresh, accent = '[#00C58A]' }) {
+                   totalBudget, loading, onRefresh, onShowProvenance, accent = '[#00C58A]' }) {
   const totalCost   = items.reduce((s, i) => s + (Number(i.estimatedCost)||0), 0)
   const checkedCost = items
     .filter(i => checkedKeys.has(i.name))
@@ -183,6 +201,7 @@ function Section({ title, subtitle, emoji, items, checkedKeys, onToggle,
                     item={item}
                     checked={checkedKeys.has(item.name)}
                     onToggle={() => onToggle(item.name)}
+                    onShowProvenance={onShowProvenance}
                   />
                 ))}
               </div>
@@ -226,6 +245,9 @@ export default function GroceryPage() {
   const [newQty,       setNewQty]       = useState('')
   const [newCat,       setNewCat]       = useState('vegetables')
   const [pantryError,  setPantryError]  = useState('')
+  const [provenanceItem, setProvenanceItem] = useState(null)
+  const [provenanceData, setProvenanceData] = useState(null)
+  const [provenanceLoading, setProvenanceLoading] = useState(false)
 
   useEffect(() => {
     if (!mealPlan?.id) return
@@ -358,6 +380,27 @@ export default function GroceryPage() {
       setError(err.message)
       setLoading(false)
     }
+  }
+
+  async function fetchProvenance(itemName) {
+    if (!mealPlan?.id) return
+    setProvenanceItem(itemName)
+    setProvenanceLoading(true)
+    setProvenanceData(null)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      const headers = {}
+      if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`
+      const res = await fetch(
+        `/api/grocery/item-provenance/${encodeURIComponent(itemName)}?meal_plan_id=${mealPlan.id}`,
+        { headers }
+      )
+      if (res.ok) {
+        const data = await res.json()
+        setProvenanceData(data)
+      }
+    } catch {}
+    setProvenanceLoading(false)
   }
 
   async function fetchPerishables(planId, familyId) {
@@ -641,6 +684,7 @@ export default function GroceryPage() {
               emoji="🥬"
               items={perishables}
               checkedKeys={checkedSet(perishables)}
+              onShowProvenance={fetchProvenance}
               onToggle={toggleItem}
               totalBudget={perishablesWeekly}
               loading={perishLoading}
@@ -656,6 +700,7 @@ export default function GroceryPage() {
             emoji="🏺"
             items={staples}
             checkedKeys={checkedSet(staples)}
+            onShowProvenance={fetchProvenance}
             onToggle={toggleItem}
             totalBudget={staplesBudget}
             loading={false}
@@ -669,6 +714,7 @@ export default function GroceryPage() {
             emoji="🍎"
             items={bufferItems}
             checkedKeys={checkedSet(bufferItems)}
+            onShowProvenance={fetchProvenance}
             onToggle={toggleItem}
             totalBudget={bufferBudget}
             loading={false}
@@ -702,6 +748,66 @@ export default function GroceryPage() {
         </>)}
 
       </div>
+
+      {provenanceItem && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-end justify-center p-4"
+          onClick={() => setProvenanceItem(null)}>
+          <div className="bg-white rounded-3xl w-full max-w-md max-h-[60vh] overflow-y-auto animate-in slide-in-from-bottom"
+            onClick={e => e.stopPropagation()}>
+            <div className="p-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <p className="text-xs font-black text-slate-400 uppercase tracking-wider">Item Provenance</p>
+                  <p className="font-bold text-slate-800 text-lg mt-1">{provenanceItem}</p>
+                </div>
+                <button onClick={() => setProvenanceItem(null)}
+                  className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center">
+                  <span className="text-slate-500 text-lg font-bold">×</span>
+                </button>
+              </div>
+
+              {provenanceLoading && (
+                <div className="py-8 text-center">
+                  <Loader2 size={24} className="animate-spin text-[#00C58A] mx-auto mb-2" />
+                  <p className="text-xs text-slate-400">Looking up recipes...</p>
+                </div>
+              )}
+
+              {provenanceData && (
+                <div className="space-y-3">
+                  <p className="text-xs font-bold text-slate-500">
+                    Used in {provenanceData.recipes?.length || 0} recipe(s)
+                  </p>
+                  {(provenanceData.recipes || []).map((recipe, i) => (
+                    <div key={i} className="bg-slate-50 rounded-2xl p-4">
+                      <p className="font-bold text-slate-800 text-sm">{recipe.recipeName || recipe.recipe_name}</p>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {recipe.day} · {recipe.slot || recipe.meal_slot}
+                      </p>
+                      {recipe.quantity && (
+                        <p className="text-xs text-[#00C58A] font-semibold mt-1">
+                          Qty: {recipe.quantity}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                  {(!provenanceData.recipes || provenanceData.recipes.length === 0) && (
+                    <p className="text-sm text-slate-400 text-center py-4">
+                      No provenance data available for this item.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {!provenanceLoading && !provenanceData && (
+                <p className="text-sm text-slate-400 text-center py-4">
+                  Could not load provenance data.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

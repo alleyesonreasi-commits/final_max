@@ -2,11 +2,11 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { Home, UtensilsCrossed, MessageCircle, ShoppingCart, User } from 'lucide-react'
 
 const NAV_ITEMS = [
-  { path: '/dashboard', icon: Home,            label: 'Home'    },
-  { path: '/meal-plan', icon: UtensilsCrossed, label: 'Meals'   },
-  { path: '/chat',      icon: MessageCircle,   label: 'AI Chat' },
-  { path: '/grocery',   icon: ShoppingCart,    label: 'Grocery' },
-  { path: '/profile',   icon: User,            label: 'Profile' },
+  { path: '/daily-feed', icon: Home,            label: 'Home'    },
+  { path: '/meal-plan',  icon: UtensilsCrossed, label: 'Meals'   },
+  { path: '/chat',       icon: MessageCircle,   label: 'AI Chat' },
+  { path: '/grocery',    icon: ShoppingCart,    label: 'Grocery' },
+  { path: '/profile',    icon: User,            label: 'Profile' },
 ]
 
 export default function BottomNav() {
