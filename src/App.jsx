@@ -1,25 +1,38 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
 import { LanguageProvider } from './contexts/LanguageContext'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import BottomNav from './components/BottomNav'
-import LoginPage from './pages/LoginPage'
-import RegisterPage from './pages/RegisterPage'
-import Dashboard from './pages/Dashboard'
-import DailyFeed from './pages/DailyFeed'
-import FamilySetup from './pages/FamilySetup'
-import MealPlanPage from './pages/MealPlanPage'
-import ComingSoon from './pages/ComingSoon'
-import RecipePage from './pages/RecipePage'
-import GroceryPage from './pages/GroceryPage'
-import ChatPage from './pages/ChatPage'
-import ProfilePage from './pages/ProfilePage'
-import ClinicalInsightsPage from './pages/ClinicalInsightsPage'
-import RecipesPage from './pages/RecipesPage'
-import FoodScannerPage from './pages/FoodScannerPage'
-import PantryScanPage from './pages/PantryScanPage'
-import LeftoverPage from './pages/LeftoverPage'
-import VratCalendar from './pages/VratCalendar'
+
+const LoginPage = lazy(() => import('./pages/LoginPage'))
+const RegisterPage = lazy(() => import('./pages/RegisterPage'))
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const DailyFeed = lazy(() => import('./pages/DailyFeed'))
+const FamilySetup = lazy(() => import('./pages/FamilySetup'))
+const MealPlanPage = lazy(() => import('./pages/MealPlanPage'))
+const ComingSoon = lazy(() => import('./pages/ComingSoon'))
+const RecipePage = lazy(() => import('./pages/RecipePage'))
+const GroceryPage = lazy(() => import('./pages/GroceryPage'))
+const ChatPage = lazy(() => import('./pages/ChatPage'))
+const ProfilePage = lazy(() => import('./pages/ProfilePage'))
+const ClinicalInsightsPage = lazy(() => import('./pages/ClinicalInsightsPage'))
+const RecipesPage = lazy(() => import('./pages/RecipesPage'))
+const FoodScannerPage = lazy(() => import('./pages/FoodScannerPage'))
+const PantryScanPage = lazy(() => import('./pages/PantryScanPage'))
+const LeftoverPage = lazy(() => import('./pages/LeftoverPage'))
+const VratCalendar = lazy(() => import('./pages/VratCalendar'))
+
+function PageLoader() {
+  return (
+    <div className="flex items-center justify-center min-h-screen bg-gradient-to-br from-orange-50 to-green-50">
+      <div className="flex flex-col items-center gap-3">
+        <div className="w-8 h-8 border-3 border-orange-400 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm text-gray-500">Loading...</p>
+      </div>
+    </div>
+  )
+}
 
 function CatchAll() {
   const { user, loading } = useAuth()
@@ -27,49 +40,41 @@ function CatchAll() {
   return <Navigate to={user ? '/daily-feed' : '/login'} replace />
 }
 
+function P({ children }) {
+  return <ProtectedRoute><>{children}<BottomNav /></></ProtectedRoute>
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <LanguageProvider>
       <AuthProvider>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+        <Suspense fallback={<PageLoader />}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
 
-          <Route path="/daily-feed" element={<ProtectedRoute><><DailyFeed /><BottomNav /></></ProtectedRoute>} />
-          <Route path="/dashboard" element={<ProtectedRoute><><Dashboard /><BottomNav /></></ProtectedRoute>} />
+            <Route path="/daily-feed" element={<P><DailyFeed /></P>} />
+            <Route path="/dashboard" element={<P><Dashboard /></P>} />
 
-          <Route
-            path="/family-setup"
-            element={
-              <ProtectedRoute>
-                <FamilySetup />
-              </ProtectedRoute>
-            }
-          />
+            <Route path="/family-setup" element={<ProtectedRoute><FamilySetup /></ProtectedRoute>} />
 
-          <Route path="/meal-plan/*" element={<ProtectedRoute><><MealPlanPage /><BottomNav /></></ProtectedRoute>} />
+            <Route path="/meal-plan/*" element={<P><MealPlanPage /></P>} />
+            <Route path="/recipe" element={<P><RecipePage /></P>} />
+            <Route path="/grocery" element={<P><GroceryPage /></P>} />
+            <Route path="/chat" element={<P><ChatPage /></P>} />
+            <Route path="/profile" element={<P><ProfilePage /></P>} />
+            <Route path="/health" element={<P><ClinicalInsightsPage /></P>} />
+            <Route path="/recipes" element={<P><RecipesPage /></P>} />
+            <Route path="/scanner" element={<P><FoodScannerPage /></P>} />
+            <Route path="/pantry-scan" element={<P><PantryScanPage /></P>} />
+            <Route path="/leftovers" element={<P><LeftoverPage /></P>} />
+            <Route path="/vrat-calendar" element={<P><VratCalendar /></P>} />
 
-          <Route path="/recipe" element={<ProtectedRoute><><RecipePage /><BottomNav /></></ProtectedRoute>} />
-
-          <Route path="/grocery" element={<ProtectedRoute><><GroceryPage /><BottomNav /></></ProtectedRoute>} />
-
-          <Route path="/chat" element={<ProtectedRoute><><ChatPage /><BottomNav /></></ProtectedRoute>} />
-
-          <Route path="/profile" element={<ProtectedRoute><><ProfilePage /><BottomNav /></></ProtectedRoute>} />
-
-          <Route path="/health" element={<ProtectedRoute><><ClinicalInsightsPage /><BottomNav /></></ProtectedRoute>} />
-
-          <Route path="/recipes" element={<ProtectedRoute><><RecipesPage /><BottomNav /></></ProtectedRoute>} />
-
-          <Route path="/scanner" element={<ProtectedRoute><><FoodScannerPage /><BottomNav /></></ProtectedRoute>} />
-          <Route path="/pantry-scan" element={<ProtectedRoute><><PantryScanPage /><BottomNav /></></ProtectedRoute>} />
-          <Route path="/leftovers" element={<ProtectedRoute><><LeftoverPage /><BottomNav /></></ProtectedRoute>} />
-          <Route path="/vrat-calendar" element={<ProtectedRoute><><VratCalendar /><BottomNav /></></ProtectedRoute>} />
-
-          <Route path="/" element={<CatchAll />} />
-          <Route path="*" element={<CatchAll />} />
-        </Routes>
+            <Route path="/" element={<CatchAll />} />
+            <Route path="*" element={<CatchAll />} />
+          </Routes>
+        </Suspense>
       </AuthProvider>
       </LanguageProvider>
     </BrowserRouter>
