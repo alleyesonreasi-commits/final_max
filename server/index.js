@@ -525,16 +525,30 @@ Return ONLY a JSON object like:
           { inline_data: { mime_type: mimeType || 'image/jpeg', data: imageBase64 } },
           { text: prompt }
         ]}],
-        generationConfig: { temperature: 0.3, maxOutputTokens: 1024 }
+        generationConfig: { temperature: 0.3, maxOutputTokens: 8192 }
       })
     })
     if (!response.ok) return res.status(502).json({ error: 'AI service unavailable' })
     const data = await response.json()
     if (data.error) return res.status(502).json({ error: data.error.message || 'AI error' })
-    let text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    const parts = data.candidates?.[0]?.content?.parts || []
+    let text = ''
+    for (const p of parts) { if (p.text && !p.thought) text += p.text }
+    if (!text) {
+      for (const p of parts) { if (p.text) text += p.text }
+    }
     if (!text) return res.status(502).json({ error: 'No response from AI' })
     text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
-    try { res.json(JSON.parse(text)) } catch (_) { res.status(502).json({ error: 'Could not parse AI response. Try again.' }) }
+    let parsed
+    try { parsed = JSON.parse(text) } catch (_) {
+      const m = text.match(/\{[\s\S]*\}/)
+      if (m) { try { parsed = JSON.parse(m[0]) } catch (_2) {} }
+    }
+    if (!parsed) {
+      console.error('[FoodScan] Failed to parse:', text.slice(0, 500))
+      return res.status(502).json({ error: 'Could not parse AI response. Try again.' })
+    }
+    res.json(parsed)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -568,16 +582,30 @@ Return ONLY a JSON object like:
           { inline_data: { mime_type: mimeType || 'image/jpeg', data: imageBase64 } },
           { text: prompt }
         ]}],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 1024 }
+        generationConfig: { temperature: 0.2, maxOutputTokens: 8192 }
       })
     })
     if (!response.ok) return res.status(502).json({ error: 'AI service unavailable' })
     const data = await response.json()
     if (data.error) return res.status(502).json({ error: data.error.message || 'AI error' })
-    let text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    const parts = data.candidates?.[0]?.content?.parts || []
+    let text = ''
+    for (const p of parts) { if (p.text && !p.thought) text += p.text }
+    if (!text) {
+      for (const p of parts) { if (p.text) text += p.text }
+    }
     if (!text) return res.status(502).json({ error: 'No response from AI' })
     text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
-    try { res.json(JSON.parse(text)) } catch (_) { res.status(502).json({ error: 'Could not parse AI response. Try again.' }) }
+    let parsed
+    try { parsed = JSON.parse(text) } catch (_) {
+      const m = text.match(/\{[\s\S]*\}/)
+      if (m) { try { parsed = JSON.parse(m[0]) } catch (_2) {} }
+    }
+    if (!parsed) {
+      console.error('[PantryScan] Failed to parse:', text.slice(0, 500))
+      return res.status(502).json({ error: 'Could not parse AI response. Try again.' })
+    }
+    res.json(parsed)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 

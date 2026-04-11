@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { ArrowLeft, Camera, Loader2, Scan } from 'lucide-react'
+import { ArrowLeft, Camera, Loader2, Scan, Minus, Plus } from 'lucide-react'
 
 const glass = 'bg-white/70 backdrop-blur-xl border border-white/50 rounded-[20px] shadow-[0_8px_32px_rgba(0,0,0,0.08)]'
 const glassDark = 'bg-slate-800/85 backdrop-blur-xl border border-white/10 rounded-[20px]'
@@ -14,6 +14,8 @@ const Bg = () => (
   </div>
 )
 
+const QTY_PRESETS = [0.5, 1, 1.5, 2]
+
 export default function FoodScannerPage() {
   const [image, setImage] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -21,13 +23,20 @@ export default function FoodScannerPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [logMsg, setLogMsg] = useState('')
+  const [quantities, setQuantities] = useState({})
   const fileRef = useRef()
   const navigate = useNavigate()
+
+  function getQty(idx) { return quantities[idx] ?? 1 }
+  function setQty(idx, val) {
+    const v = Math.max(0.25, Math.round(val * 4) / 4)
+    setQuantities(prev => ({ ...prev, [idx]: v }))
+  }
 
   function handleFile(e) {
     const file = e.target.files[0]
     if (!file) return
-    setResult(null); setError(''); setLogMsg('')
+    setResult(null); setError(''); setLogMsg(''); setQuantities({})
     const reader = new FileReader()
     reader.onload = ev => {
       setPreview(ev.target.result)
@@ -39,7 +48,7 @@ export default function FoodScannerPage() {
 
   async function scan() {
     if (!image) return
-    setLoading(true); setError('')
+    setLoading(true); setError(''); setQuantities({})
     try {
       const { data: { session } } = await supabase.auth.getSession()
       const res = await fetch('/api/nutrition/food-scan', {
@@ -53,7 +62,8 @@ export default function FoodScannerPage() {
     setLoading(false)
   }
 
-  async function logToNutrition(item) {
+  async function logToNutrition(item, idx) {
+    const qty = getQty(idx)
     try {
       const { data: { session } } = await supabase.auth.getSession()
       const { data: { user } } = await supabase.auth.getUser()
@@ -62,19 +72,22 @@ export default function FoodScannerPage() {
       if (!family) return
       const { data: members } = await supabase.from('family_members').select('id').eq('family_id', family.id).limit(1)
       if (!members?.length) return
-      await fetch('/api/nutrition-logs', {
+      const logRes = await fetch('/api/nutrition-logs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
         body: JSON.stringify({
           member_id: members[0].id, meal_type: 'lunch',
-          food_description: `${item.name} (${item.serving})`,
-          calories: item.calories || 0, protein_g: item.protein || 0,
-          carbs_g: item.carbs || 0, fat_g: item.fat || 0
+          food_description: `${item.name} (${qty}x ${item.serving})`,
+          calories: Math.round((item.calories || 0) * qty),
+          protein_g: Math.round((item.protein || 0) * qty * 10) / 10,
+          carbs_g: Math.round((item.carbs || 0) * qty * 10) / 10,
+          fat_g: Math.round((item.fat || 0) * qty * 10) / 10
         })
       })
-      setLogMsg(`Logged ${item.name}`)
+      if (!logRes.ok) { setLogMsg('Failed to log — try again'); setTimeout(() => setLogMsg(''), 2000); return }
+      setLogMsg(`Logged ${item.name} (${qty}x)`)
       setTimeout(() => setLogMsg(''), 2000)
-    } catch (_) {}
+    } catch (_) { setLogMsg('Failed to log — try again'); setTimeout(() => setLogMsg(''), 2000) }
   }
 
   return (
@@ -136,53 +149,98 @@ export default function FoodScannerPage() {
               <Scan size={18} className="text-[#00C58A]"/> Scan Results
             </h2>
             <div className="space-y-3">
-              {result.items?.map((item, i) => (
-                <div key={i} className="bg-white/50 border border-white/60 rounded-2xl p-4">
-                  <div className="flex items-center justify-between mb-2">
-                    <div>
-                      <p className="font-bold text-slate-800 text-sm">{item.name}</p>
-                      <p className="text-slate-400 text-xs">{item.serving}</p>
+              {result.items?.map((item, i) => {
+                const qty = getQty(i)
+                return (
+                  <div key={i} className="bg-white/50 border border-white/60 rounded-2xl p-4">
+                    <div className="flex items-start justify-between mb-3">
+                      <div>
+                        <p className="font-bold text-slate-800 text-sm">{item.name}</p>
+                        <p className="text-slate-400 text-xs">{item.serving}</p>
+                      </div>
+                      <button onClick={() => logToNutrition(item, i)}
+                        className="text-[10px] font-bold text-[#00C58A] bg-[#00C58A]/10 px-3 py-1.5 rounded-full border border-[#00C58A]/20 whitespace-nowrap">
+                        + Log {qty !== 1 ? `(${qty}x)` : ''}
+                      </button>
                     </div>
-                    <button onClick={() => logToNutrition(item)}
-                      className="text-[10px] font-bold text-[#00C58A] bg-[#00C58A]/10 px-3 py-1.5 rounded-full border border-[#00C58A]/20">
-                      + Log
-                    </button>
+
+                    <div className="flex items-center gap-2 mb-3 bg-slate-50/80 rounded-xl px-3 py-2">
+                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Qty</span>
+                      <button onClick={() => setQty(i, getQty(i) - 0.5)}
+                        className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-500 active:bg-slate-100">
+                        <Minus size={12}/>
+                      </button>
+                      <div className="flex gap-1">
+                        {QTY_PRESETS.map(p => (
+                          <button key={p} onClick={() => setQty(i, p)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                              qty === p
+                                ? 'bg-[#00C58A] text-white shadow-sm'
+                                : 'bg-white border border-slate-200 text-slate-600'
+                            }`}>
+                            {p}x
+                          </button>
+                        ))}
+                      </div>
+                      <button onClick={() => setQty(i, getQty(i) + 0.5)}
+                        className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-500 active:bg-slate-100">
+                        <Plus size={12}/>
+                      </button>
+                      {!QTY_PRESETS.includes(qty) && (
+                        <span className="text-xs font-black text-[#00C58A] ml-1">{qty}x</span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2">
+                      {[
+                        ['Calories', Math.round((item.calories || 0) * qty), 'kcal', 'text-amber-600'],
+                        ['Protein', Math.round((item.protein || 0) * qty * 10) / 10, 'g', 'text-blue-600'],
+                        ['Carbs', Math.round((item.carbs || 0) * qty * 10) / 10, 'g', 'text-green-600'],
+                        ['Fat', Math.round((item.fat || 0) * qty * 10) / 10, 'g', 'text-purple-600'],
+                      ].map(([label, val, unit, color]) => (
+                        <div key={label} className="text-center bg-slate-50/80 rounded-xl py-2">
+                          <p className={`text-sm font-black ${color}`}>{val}{unit}</p>
+                          <p className="text-[9px] text-slate-400 font-semibold uppercase">{label}</p>
+                        </div>
+                      ))}
+                    </div>
+                    {qty !== 1 && (
+                      <p className="text-[10px] text-slate-400 mt-2 text-center">
+                        Base: {item.calories}kcal · Adjusted for {qty}x serving
+                      </p>
+                    )}
                   </div>
-                  <div className="grid grid-cols-4 gap-2">
+                )
+              })}
+            </div>
+
+            {result.items?.length > 0 && (() => {
+              const adjCal = result.items.reduce((s, item, i) => s + Math.round((item.calories || 0) * getQty(i)), 0)
+              const adjPro = result.items.reduce((s, item, i) => s + Math.round((item.protein || 0) * getQty(i) * 10) / 10, 0)
+              const adjCarb = result.items.reduce((s, item, i) => s + Math.round((item.carbs || 0) * getQty(i) * 10) / 10, 0)
+              const adjFat = result.items.reduce((s, item, i) => s + Math.round((item.fat || 0) * getQty(i) * 10) / 10, 0)
+              const hasAdjustment = result.items.some((_, i) => getQty(i) !== 1)
+              return (
+                <div className={`${glassDark} p-4 mt-4`}>
+                  <p className="text-[10px] font-black text-[#00C58A] uppercase tracking-wide mb-3">
+                    Meal Total{hasAdjustment ? ' (adjusted)' : ''}
+                  </p>
+                  <div className="grid grid-cols-4 gap-3">
                     {[
-                      ['Calories', item.calories, 'kcal', 'text-amber-600'],
-                      ['Protein', item.protein, 'g', 'text-blue-600'],
-                      ['Carbs', item.carbs, 'g', 'text-green-600'],
-                      ['Fat', item.fat, 'g', 'text-purple-600'],
-                    ].map(([label, val, unit, color]) => (
-                      <div key={label} className="text-center bg-slate-50/80 rounded-xl py-2">
-                        <p className={`text-sm font-black ${color}`}>{val}{unit}</p>
-                        <p className="text-[9px] text-slate-400 font-semibold uppercase">{label}</p>
+                      ['Calories', adjCal, 'kcal'],
+                      ['Protein', Math.round(adjPro * 10) / 10, 'g'],
+                      ['Carbs', Math.round(adjCarb * 10) / 10, 'g'],
+                      ['Fat', Math.round(adjFat * 10) / 10, 'g'],
+                    ].map(([label, val, unit]) => (
+                      <div key={label} className="text-center">
+                        <p className="text-white font-black text-lg">{val}</p>
+                        <p className="text-white/40 text-[10px]">{unit} {label.toLowerCase()}</p>
                       </div>
                     ))}
                   </div>
                 </div>
-              ))}
-            </div>
-
-            {result.total && (
-              <div className={`${glassDark} p-4 mt-4`}>
-                <p className="text-[10px] font-black text-[#00C58A] uppercase tracking-wide mb-3">Meal Total</p>
-                <div className="grid grid-cols-4 gap-3">
-                  {[
-                    ['Calories', result.total.calories, 'kcal'],
-                    ['Protein', result.total.protein, 'g'],
-                    ['Carbs', result.total.carbs, 'g'],
-                    ['Fat', result.total.fat, 'g'],
-                  ].map(([label, val, unit]) => (
-                    <div key={label} className="text-center">
-                      <p className="text-white font-black text-lg">{val}</p>
-                      <p className="text-white/40 text-[10px]">{unit} {label.toLowerCase()}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+              )
+            })()}
 
             {result.confidence && (
               <p className="text-[10px] text-slate-400 mt-3 text-center">
