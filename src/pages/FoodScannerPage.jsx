@@ -186,9 +186,12 @@ export default function FoodScannerPage() {
                         className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-500 active:bg-slate-100">
                         <Plus size={12}/>
                       </button>
-                      {!QTY_PRESETS.includes(qty) && (
-                        <span className="text-xs font-black text-[#00C58A] ml-1">{qty}x</span>
-                      )}
+                      <input
+                        type="number" min="0.25" step="0.25"
+                        value={qty}
+                        onChange={e => { const v = parseFloat(e.target.value); if (v > 0) setQty(i, v) }}
+                        className="w-12 text-center text-xs font-black text-slate-700 bg-white border border-slate-200 rounded-lg py-1 focus:outline-none focus:ring-1 focus:ring-[#00C58A]/40"
+                      />
                     </div>
 
                     <div className="grid grid-cols-4 gap-2">
