@@ -98,3 +98,92 @@ def scan_pantry():
             print(f"[Scanner] Warning: Could not save pantry items: {e}")
 
     return jsonify(scan_result)
+
+
+@scanner_bp.route("/api/nutrition/food-scan", methods=["POST"])
+def food_nutrition_scan():
+    data = request.get_json() or {}
+    image_b64 = data.get("imageBase64", "")
+    mime_type = data.get("mimeType", "image/jpeg")
+
+    if not image_b64:
+        return jsonify({"error": "imageBase64 is required"}), 400
+
+    if len(image_b64) > 8 * 1024 * 1024:
+        return jsonify({"error": "Image too large. Maximum 6MB."}), 400
+
+    prompt = """You are an expert Indian nutrition analyst examining a food photo.
+
+Identify ALL visible food items. For each item, estimate:
+- Food name (use common Indian names: "Dal Tadka", "Phulka", "Sabzi", etc.)
+- Approximate serving as visible in photo
+- Calories (kcal), Protein (g), Carbs (g), Fat (g)
+
+Return ONLY this JSON structure — no markdown, no extra text:
+{
+  "items": [
+    {
+      "name": "Dal Tadka",
+      "serving": "1 katori (150ml)",
+      "calories": 180,
+      "protein_g": 9,
+      "carbs_g": 25,
+      "fat_g": 5,
+      "icmr_gi": "low"
+    }
+  ],
+  "total": {
+    "calories": 330,
+    "protein_g": 14,
+    "carbs_g": 55,
+    "fat_g": 7
+  },
+  "meal_type_guess": "lunch",
+  "confidence": "high"
+}
+
+If you cannot identify the food clearly, return:
+{"items": [], "total": {"calories": 0, "protein_g": 0, "carbs_g": 0, "fat_g": 0}, "confidence": "low", "note": "Could not identify food items clearly"}
+"""
+
+    try:
+        response = client.messages.create(
+            model="claude-sonnet-4-20250514",
+            max_tokens=1500,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": mime_type,
+                                "data": image_b64,
+                            },
+                        },
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ],
+        )
+        raw = response.content[0].text.strip()
+        raw = raw.replace("```json", "").replace("```", "").strip()
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError:
+            last = raw.rfind("}")
+            if last > 0:
+                try:
+                    result = json.loads(raw[: last + 1])
+                except Exception:
+                    result = {"items": [], "total": {}, "confidence": "low", "raw": raw[:200]}
+            else:
+                result = {"items": [], "total": {}, "confidence": "low", "raw": raw[:200]}
+
+    except anthropic.BadRequestError as e:
+        return jsonify({"error": f"Image could not be processed: {str(e)}"}), 400
+    except Exception as e:
+        return jsonify({"error": f"Food scan failed: {str(e)}"}), 500
+
+    return jsonify(result)

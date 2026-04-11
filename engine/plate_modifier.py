@@ -21,10 +21,18 @@ def compute_member_modifiers(members):
         if rel == "jain_rules":
             withheld.extend(["potato", "carrot", "radish", "beetroot", "turnip", "ginger"])
 
-        if any(c in conditions for c in ["diabetes_type_2", "diabetes", "diabetes_type_1"]):
-            mods.append("Reduce rice portion to max 150g; prefer whole wheat/millet roti")
+        if any(c in conditions for c in ["diabetes_type_2", "diabetes"]) and "diabetes_type_1" not in conditions:
+            mods.append("Reduce rice portion to max 150g; prefer whole wheat/millet roti (ICMR GI: rice=78 high, chapati=62 medium)")
             mods.append("No sugar in preparation; no maida or refined ingredients")
-            additives.append("1 tsp flaxseed meal mixed in dough")
+            additives.append("1 tsp flaxseed meal mixed in dough (ALA omega-3)")
+            additives.append("Cereal:pulse ratio 3:1 to lower meal GI")
+
+        if "diabetes_type_1" in conditions:
+            mods.append("MINIMUM 30g carbs per meal (insulin-dependent — low-carb causes hypoglycemia)")
+            mods.append("No meal skipping allowed. Bedtime snack mandatory: 15–20g slow carbs.")
+            mods.append("Prefer complex carbs (jowar roti, oats) over simple. NEVER eliminate carbs.")
+            additives.append("Glucose tablets on standby (Glucon-D) — add to grocery list")
+            additives.append("1 small banana or 4 dates available for hypo rescue")
 
         if "hypertension" in conditions:
             mods.append("Prepare without added salt; add lemon/amla for flavour")

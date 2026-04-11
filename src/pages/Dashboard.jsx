@@ -931,17 +931,29 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="fade-up fade-up-6 grid grid-cols-3 gap-3">
-          {[
-            { value: '40%', label: 'Indian children face malnutrition', color: 'text-red-500' },
-            { value: '1 in 4', label: 'Adults have a diet-related condition', color: 'text-amber-500' },
-            { value: '₹0', label: 'Cost to families — free forever', color: 'text-emerald-600' },
-          ].map(s => (
-            <div key={s.label} className={`${card} p-4 text-center`}>
-              <p className={`text-lg font-black ${s.color} tracking-tight`}>{s.value}</p>
-              <p className="text-[10px] text-slate-400 mt-1 leading-tight font-semibold">{s.label}</p>
-            </div>
-          ))}
+        <div className={`${card} p-5 mb-4`}
+          style={{ background: 'linear-gradient(135deg, rgba(0,197,138,0.08) 0%, rgba(0,165,114,0.05) 100%)' }}>
+          <p className="text-xs font-black text-slate-500 uppercase tracking-wider mb-3">Why NutriNext Matters</p>
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              { stat: '40%', label: 'Indian children malnourished', icon: '👶', color: 'text-red-500' },
+              { stat: '1 in 4', label: 'Adults with diet-related conditions', icon: '🏥', color: 'text-orange-500' },
+              { stat: '12,771', label: 'Indian recipes in our database', icon: '🍽️', color: 'text-emerald-500' },
+              { stat: '11', label: 'Indian languages supported', icon: '🗣️', color: 'text-blue-500' },
+            ].map(({ stat, label, icon, color }) => (
+              <div key={stat} className="bg-white/60 rounded-2xl p-3 text-center border border-white/60">
+                <p className="text-lg mb-0.5">{icon}</p>
+                <p className={`text-lg font-black ${color}`}>{stat}</p>
+                <p className="text-[10px] text-slate-500 leading-tight">{label}</p>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 bg-emerald-50/70 border border-emerald-200/50 rounded-xl px-3 py-2 text-center">
+            <p className="text-xs font-bold text-emerald-700">
+              "One Kitchen. One Recipe. Many Personalized Plates."
+            </p>
+            <p className="text-[10px] text-emerald-600 mt-0.5">Free forever for every Indian family</p>
+          </div>
         </div>
 
         <div className="h-4"/>

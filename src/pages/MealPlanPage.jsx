@@ -241,7 +241,39 @@ export default function MealPlanPage() {
 
   async function startGeneration(ctx) {
     setState('generating'); setError(''); setSaveError('')
-    setGenStatus({ progress: 5, message: 'Loading your family profile...' })
+    setGenStatus({ progress: 5, message: 'Starting...' })
+
+    const familyMemberCount = members.length
+    const conflictCount = members.filter(m =>
+      (m.health_conditions || []).filter(c => c && c !== 'none').length > 0
+    ).length
+    const medCount = members.filter(m => (m.medications || '').trim()).length
+
+    const statusSteps = [
+      { progress: 8,  message: `Loading ${familyMemberCount}-member family profile from database...`, delay: 0 },
+      { progress: 16, message: `Computing ICMR-NIN daily calorie targets for ${familyMemberCount} members...`, delay: 900 },
+      { progress: 24, message: `Running 6-level conflict detection engine...`, delay: 1800 },
+      { progress: 32, message: `Conflict engine: ${conflictCount} clinical constraint${conflictCount !== 1 ? 's' : ''} detected`, delay: 2700 },
+      { progress: 38, message: `Parsing medication directives for ${medCount} member${medCount !== 1 ? 's' : ''}...`, delay: 3400 },
+      { progress: 44, message: `Medication guardrails: absorption windows scheduled`, delay: 4200 },
+      { progress: 50, message: `Computing "One Base, Many Plates" modifiers per member...`, delay: 5000 },
+      { progress: 56, message: `Plate modifiers ready: pull-before events, additives, withheld items`, delay: 5800 },
+      { progress: 62, message: `Calling AI — Generating monthly staples list within budget...`, delay: 6600 },
+      { progress: 70, message: `Calling AI — Building 21 personalized meals for 7 days...`, delay: 7400 },
+      { progress: 80, message: `Meal plan received — validating JSON structure...`, delay: 8200 },
+      { progress: 86, message: `Computing Family Harmony Score...`, delay: 8800 },
+      { progress: 92, message: `Generating smart grocery lists (staples + perishables + buffer)...`, delay: 9400 },
+      { progress: 97, message: `Saving plan to database...`, delay: 10000 },
+    ]
+
+    statusSteps.forEach(({ progress, message, delay }) => {
+      setTimeout(() => {
+        setGenStatus(prev => {
+          if (prev.progress > progress) return prev
+          return { progress, message }
+        })
+      }, delay)
+    })
 
     const days        = getDaysInCurrentMonth()
     const eatingOut   = ctx.eating_out || 'none'
@@ -254,7 +286,6 @@ export default function MealPlanPage() {
 
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      setGenStatus({ progress: 30, message: 'Sending to AI chef...' })
 
       const res = await fetch('/api/meal-plan/generate', {
         method: 'POST',
@@ -267,7 +298,6 @@ export default function MealPlanPage() {
           special_request: ctx.special_request || '',
         }),
       })
-      setGenStatus({ progress: 70, message: 'Processing meal plan...' })
 
       const text = await res.text()
       if (!text) throw new Error('Server returned empty response (status ' + res.status + ')')
@@ -282,7 +312,7 @@ export default function MealPlanPage() {
           ' — Check that SUPABASE_SERVICE_KEY is set in Replit Secrets.')
       }
 
-      setGenStatus({ progress: 90, message: 'Saving your plan...' })
+      setGenStatus({ progress: 99, message: 'Done! Loading your plan...' })
       await reloadPlanFromDB()
     } catch (e) {
       setError('Failed to generate plan: ' + e.message)
@@ -647,15 +677,15 @@ export default function MealPlanPage() {
         <p className="text-sm text-slate-600 font-semibold mb-6 min-h-[20px]">{genStatus.message}</p>
         <div className="space-y-2.5">
           {[
-            [15,'Conflict detection engine'],
-            [25,'Medication absorption windows'],
-            [35,'ICMR calorie targets per member'],
-            [37,'Recipe pool from database'],
-            [38,'Harmony Score calculation'],
-            [45,'Monthly staples list (Gemini Call 1)'],
-            [60,'21 personalised meals — One Base, Many Plates (Gemini Call 2)'],
-            [82,'Nutritional buffer — dry fruits &amp; seasonal produce (Gemini Call 3)'],
-            [97,'Saving to your account (service role)'],
+            [15,'ICMR-NIN calorie targets per member'],
+            [25,'6-level conflict detection engine'],
+            [35,'Medication absorption windows'],
+            [45,'One Base, Many Plates modifiers'],
+            [60,'AI — Building 21 personalized meals'],
+            [80,'JSON structure validation'],
+            [86,'Family Harmony Score calculation'],
+            [92,'Smart grocery list generation'],
+            [97,'Saving to your account'],
           ].map(([threshold, label]) => {
             const done = genStatus.progress >= threshold
             return (

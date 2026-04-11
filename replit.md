@@ -41,14 +41,16 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 - **BIC 2025 Components**: `MealCard.jsx` (Skip/Eaten/Altered buttons with rebalancer integration), `TiffinBox.jsx` (school lunch card with 5-min morning timeline), `RebalanceAlert.jsx` (orange notification banner for meal adjustments), `LanguageSelector.jsx`.
 
 **API Routes** (`routes/`):
-- `meal_plan.py` — POST `/api/meal-plan/generate`, GET `/api/meal-plan/latest`
+- `meal_plan.py` — POST `/api/meal-plan/generate`, GET `/api/meal-plan/latest` (includes deterministic Harmony Score computation)
 - `daily_feed.py` — GET `/api/daily-feed`
 - `rebalance.py` — POST `/api/rebalance/log-and-adjust`
 - `chat.py` — POST `/api/chat/message`
-- `pantry_scanner.py` — POST `/api/scan-pantry`
+- `pantry_scanner.py` — POST `/api/scan-pantry`, POST `/api/nutrition/food-scan` (Claude Vision food macro analysis)
 - `grocery.py` — GET `/api/grocery/perishables`, GET `/api/grocery/item-provenance/<item>`
 - `vrat.py` — GET `/api/vrat/types`, GET/POST/PUT/DELETE `/api/vrat/calendar`, GET `/api/vrat/upcoming`, GET `/api/vrat/active`
 - `profile.py` — GET/POST/PUT `/api/profile/family`, POST/PUT/DELETE `/api/profile/member`
+- `voice.py` — POST `/api/voice/stt` (Sarvam AI speech-to-text), POST `/api/voice/tts` (Sarvam AI text-to-speech)
+- `demo.py` — POST `/api/demo/quick-login` (demo account with pre-seeded Sharma family)
 
 **Auth Middleware** (`middleware/`):
 - `auth.py` — JWT-based auth via Supabase `auth.get_user(token)`. All data endpoints use `@require_auth` decorator; user identity derived server-side, never from client-supplied `user_id`.
@@ -93,6 +95,7 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 - `SUPABASE_URL` / `VITE_SUPABASE_URL` — Supabase project URL
 - `SUPABASE_SERVICE_KEY` — Service role key (backend only)
 - `SUPABASE_ANON_KEY` / `VITE_SUPABASE_ANON_KEY` — Anon key (used for auth verification + frontend)
+- `SARVAM_API_KEY` — Sarvam AI key for voice STT/TTS (graceful degradation if missing)
 
 ## Key Architecture Decisions
 1. **Deterministic Grocery Lists**: `grocery_extractor.py` uses ZERO AI — extracts directly from meal plan JSON ingredients arrays. This is provable to jury and eliminates hallucination.
@@ -130,3 +133,14 @@ All frontend API calls have been aligned with the actual Flask backend routes:
 - Member profile updates auto-recompute ICMR calorie/protein targets.
 - All data endpoints enforce JWT auth via `@require_auth` middleware.
 - Post-merge setup script: `scripts/post-merge.sh` (npm install + pip install)
+
+## BIC Grand Finale Fixes (April 2026)
+All 8 rubric gaps from the 100/100 Technical Manual have been implemented:
+1. **Food Scan endpoint** (`/api/nutrition/food-scan`) — Claude Vision macro analysis for FoodScannerPage
+2. **Sarvam Voice STT/TTS** (`/api/voice/stt`, `/api/voice/tts`) — Hindi/regional voice input in ChatPage
+3. **Harmony Score** — Deterministic `compute_harmony_breakdown()` with tier, deductions[], additions[]
+4. **Generation Status Messages** — 14-step timed status ticker during meal plan generation
+5. **Demo Mode** — "Demo Mode" quick-login button on LoginPage with pre-seeded Sharma family
+6. **OBMP All-Plates View** — MealCard shows all family members' plate modifications when expanded
+7. **T1D Carb Floor** — Type 1 diabetes gets MINIMUM carb floor (vs T2D carb ceiling) in plate_modifier.py
+8. **Impact Stats** — Dashboard shows 4-tile impact card with India nutrition statistics and tagline

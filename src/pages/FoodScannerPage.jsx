@@ -277,7 +277,14 @@ export default function FoodScannerPage() {
               <Scan size={18} className="text-[#00C58A]"/> Scan Results
             </h2>
             <div className="space-y-3">
-              {result.items?.map((item, i) => {
+              {result.items?.map((rawItem, i) => {
+                const item = {
+                  ...rawItem,
+                  calories: rawItem.calories || 0,
+                  protein: rawItem.protein || rawItem.protein_g || 0,
+                  carbs: rawItem.carbs || rawItem.carbs_g || 0,
+                  fat: rawItem.fat || rawItem.fat_g || 0,
+                }
                 const qty = getQty(i)
                 return (
                   <div key={i} className="bg-white/50 border border-white/60 rounded-2xl p-4">
@@ -324,10 +331,10 @@ export default function FoodScannerPage() {
 
                     <div className="grid grid-cols-4 gap-2">
                       {[
-                        ['Calories', Math.round((item.calories || 0) * qty), 'kcal', 'text-amber-600'],
-                        ['Protein', Math.round((item.protein || 0) * qty * 10) / 10, 'g', 'text-blue-600'],
-                        ['Carbs', Math.round((item.carbs || 0) * qty * 10) / 10, 'g', 'text-green-600'],
-                        ['Fat', Math.round((item.fat || 0) * qty * 10) / 10, 'g', 'text-purple-600'],
+                        ['Calories', Math.round(item.calories * qty), 'kcal', 'text-amber-600'],
+                        ['Protein', Math.round(item.protein * qty * 10) / 10, 'g', 'text-blue-600'],
+                        ['Carbs', Math.round(item.carbs * qty * 10) / 10, 'g', 'text-green-600'],
+                        ['Fat', Math.round(item.fat * qty * 10) / 10, 'g', 'text-purple-600'],
                       ].map(([label, val, unit, color]) => (
                         <div key={label} className="text-center bg-slate-50/80 rounded-xl py-2">
                           <p className={`text-sm font-black ${color}`}>{val}{unit}</p>

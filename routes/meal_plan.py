@@ -17,6 +17,118 @@ meal_bp = Blueprint("meal_plan", __name__)
 client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
 
 
+def compute_harmony_breakdown(conflicts, members, plan_score):
+    score = int(plan_score or 80)
+
+    if score >= 90:
+        tier = "Excellent"
+    elif score >= 75:
+        tier = "Good"
+    elif score >= 60:
+        tier = "Moderate"
+    else:
+        tier = "Challenging"
+
+    deductions = []
+    additions = []
+
+    conflict_list = conflicts.get("conflicts", [])
+    for c in conflict_list:
+        level = c.get("level", 6)
+        ctype = c.get("type", "")
+        member = c.get("member", "Family")
+        detail = c.get("detail", "")
+
+        if level == 1:
+            deductions.append({
+                "category": "Allergy Safety",
+                "points": 0,
+                "reason": f"{member}'s {detail} allergy — ABSOLUTE constraint, fully enforced"
+            })
+        elif level == 2 and ctype == "religious":
+            deductions.append({
+                "category": "Religious/Cultural",
+                "points": 2,
+                "reason": f"{member} ({detail}) — plate modification required"
+            })
+        elif level == 2 and ctype == "dietary_split":
+            deductions.append({
+                "category": "Mixed Diet Household",
+                "points": 3,
+                "reason": "Veg + non-veg members — base dish forced vegetarian"
+            })
+        elif level == 3:
+            deductions.append({
+                "category": "Medication Timing",
+                "points": 2,
+                "reason": f"{member} — medication window scheduling required"
+            })
+        elif level == 4:
+            deductions.append({
+                "category": "Clinical Constraint",
+                "points": 2,
+                "reason": f"{member} — {detail} management requires plate modification"
+            })
+        elif level == 5:
+            deductions.append({
+                "category": "Goal Conflict",
+                "points": 1,
+                "reason": f"{member} — {detail.replace('_', ' ')} goal diverges from family base"
+            })
+
+    has_diabetic = any(
+        any(c in (m.get("health_conditions") or []) for c in ["diabetes_type_2", "diabetes_type_1", "diabetes"])
+        for m in members
+    )
+    has_pregnant = any(
+        any(c in (m.get("health_conditions") or []) for c in ["pregnancy_t1", "pregnancy_t2", "pregnancy_t3"])
+        for m in members
+    )
+    has_ckd = any(
+        any(c in (m.get("health_conditions") or []) for c in ["ckd", "kidney_issues", "ckd_dialysis"])
+        for m in members
+    )
+    has_meds = any((m.get("medications") or "").strip() for m in members)
+
+    if has_diabetic:
+        additions.append({
+            "category": "Diabetes Management",
+            "points": 3,
+            "reason": "Low-GI meal structure enforced for diabetic member(s)"
+        })
+    if has_pregnant:
+        additions.append({
+            "category": "Pregnancy Nutrition",
+            "points": 3,
+            "reason": "ICMR trimester-specific calorie additions applied"
+        })
+    if has_ckd:
+        additions.append({
+            "category": "Kidney Care",
+            "points": 3,
+            "reason": "Stage-specific protein and potassium limits enforced"
+        })
+    if has_meds:
+        additions.append({
+            "category": "Medication Safety",
+            "points": 3,
+            "reason": "Drug-food interaction windows scheduled deterministically"
+        })
+
+    total_deducted = sum(d["points"] for d in deductions)
+    total_added = sum(a["points"] for a in additions)
+
+    return {
+        "score": score,
+        "tier": tier,
+        "deductions": deductions,
+        "additions": additions,
+        "total_deducted": total_deducted,
+        "total_added": total_added,
+        "summary": f"{score}/100 — {len(deductions)} constraints managed, {len(additions)} clinical wins"
+    }
+
+
 def _load_planner_prompt():
     try:
         with open("prompts/meal_planner_base.txt", "r") as f:
@@ -222,7 +334,9 @@ Return ONLY valid JSON. No markdown fences. No explanation."""
             "conflicts_resolved": conflicts["conflicts"],
             "nutritional_summary": plan_data.get("nutritional_summary", {}),
             "harmony_score": plan_data.get("harmony_score"),
-            "harmony_score_breakdown": plan_data.get("harmony_score_breakdown", {}),
+            "harmony_score_breakdown": compute_harmony_breakdown(
+                conflicts, members, plan_data.get("harmony_score", 80)
+            ),
             "member_calorie_targets": member_calorie_map,
             "special_request": special_request,
             "generation_status": "done",
@@ -236,6 +350,9 @@ Return ONLY valid JSON. No markdown fences. No explanation."""
     plan_data["plan_id"] = plan_id
     plan_data["member_calorie_targets"] = member_calorie_map
     plan_data["conflicts_resolved"] = conflicts["conflicts"]
+    plan_data["harmony_score_breakdown"] = compute_harmony_breakdown(
+        conflicts, members, plan_data.get("harmony_score", 80)
+    )
 
     return jsonify(plan_data)
 

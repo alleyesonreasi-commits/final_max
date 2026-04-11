@@ -125,6 +125,66 @@ export default function MealCard({
           </div>
         )}
 
+        {expanded && memberPlates && Object.keys(memberPlates).length > 0 && (
+          <div className="mt-4">
+            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-2">
+              One Base · Many Plates
+            </p>
+            <div className="space-y-2">
+              {Object.entries(memberPlates).map(([memberName, mplate]) => {
+                if (!mplate) return null
+                const hasMods = mplate.modifications?.length > 0
+                const hasAdditives = mplate.additives?.length > 0
+                const hasClinical = mplate.clinical_warning
+                const hasPull = mplate.pull_before_step || mplate.pull_before
+
+                return (
+                  <div key={memberName}
+                    className={`rounded-xl border px-3 py-2.5 ${
+                      hasClinical ? 'bg-red-50/70 border-red-200/50'
+                      : hasMods ? 'bg-amber-50/70 border-amber-200/50'
+                      : 'bg-emerald-50/70 border-emerald-200/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className={`text-xs font-black ${
+                        hasClinical ? 'text-red-700'
+                        : hasMods ? 'text-amber-700'
+                        : 'text-emerald-700'
+                      }`}>
+                        {hasClinical ? '⚠️' : hasMods ? '✏️' : '✅'} {memberName}
+                      </span>
+                      {mplate.portion_note && (
+                        <span className="text-[10px] text-slate-500 font-medium">{mplate.portion_note}</span>
+                      )}
+                    </div>
+
+                    {hasPull && (
+                      <p className="text-[10px] font-bold text-red-600 mb-1">
+                        PULL BEFORE: {mplate.pull_before_step || mplate.pull_before}
+                      </p>
+                    )}
+
+                    {hasClinical && (
+                      <p className="text-[10px] text-red-600 font-semibold mb-1">{mplate.clinical_warning}</p>
+                    )}
+
+                    {hasMods && mplate.modifications.slice(0, 2).map((mod, i) => (
+                      <p key={i} className="text-[10px] text-amber-700 leading-relaxed">• {mod}</p>
+                    ))}
+
+                    {hasAdditives && (
+                      <p className="text-[10px] text-emerald-700 mt-0.5">
+                        + {mplate.additives.slice(0, 2).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
         {!compact && status === 'planned' && (
           <div className="flex gap-2 mt-4">
             <button

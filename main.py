@@ -18,9 +18,12 @@ def create_app() -> Flask:
     from routes.grocery import grocery_bp
     from routes.vrat import vrat_bp
     from routes.profile import profile_bp
+    from routes.voice import voice_bp
+    from routes.demo import demo_bp
 
     for bp in [meal_bp, feed_bp, rebalance_bp, chat_bp,
-               scanner_bp, grocery_bp, vrat_bp, profile_bp]:
+               scanner_bp, grocery_bp, vrat_bp, profile_bp,
+               voice_bp, demo_bp]:
         app.register_blueprint(bp)
 
     @app.route("/api/health")
@@ -31,6 +34,7 @@ def create_app() -> Flask:
             "ai_provider": "anthropic_claude",
             "anthropic": "configured" if os.getenv("ANTHROPIC_API_KEY") else "MISSING",
             "supabase": "configured" if os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL") else "MISSING",
+            "sarvam": "configured" if os.getenv("SARVAM_API_KEY") else "not_configured",
         })
 
     @app.route("/", defaults={"path": ""})

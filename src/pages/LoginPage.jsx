@@ -91,6 +91,49 @@ export default function LoginPage() {
         </div>
       </form>
 
+      <div className="relative my-4">
+        <div className="absolute inset-0 flex items-center">
+          <div className="w-full border-t border-slate-200" />
+        </div>
+        <div className="relative flex justify-center text-xs">
+          <span className="bg-white px-3 text-slate-400 font-medium">or</span>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={async () => {
+          setLoading(true)
+          setError('')
+          try {
+            const res = await fetch('/api/demo/quick-login', { method: 'POST' })
+            const data = await res.json()
+            if (!res.ok) throw new Error(data.error || 'Demo login failed')
+            const { supabase } = await import('../lib/supabase')
+            await supabase.auth.setSession({
+              access_token: data.access_token,
+              refresh_token: data.refresh_token,
+            })
+            navigate('/daily-feed')
+          } catch (err) {
+            setError(err.message)
+          }
+          setLoading(false)
+        }}
+        disabled={loading}
+        className="w-full py-3.5 rounded-2xl font-black text-sm text-white flex items-center justify-center gap-2 transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-60"
+        style={{
+          background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)',
+          boxShadow: '0 8px 24px rgba(249,115,22,0.35)'
+        }}
+      >
+        <span style={{ fontSize: '1.1em' }}>⚡</span>
+        Demo Mode — See Live Sharma Family Plan
+      </button>
+      <p className="text-center text-[10px] text-slate-400 mt-1">
+        Instant access · No registration · Pre-seeded family of 4
+      </p>
+
       <div
         className="mt-6 pt-5 text-center text-xs"
         style={{ borderTop: '1px solid rgba(0,0,0,0.06)', color: '#9ca3af' }}
