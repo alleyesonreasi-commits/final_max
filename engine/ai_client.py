@@ -4,7 +4,7 @@ from google.genai import types
 
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY", ""))
 
-MODEL_NAME = "gemini-2.0-flash"
+MODEL_NAME = "gemini-2.5-flash"
 
 
 def generate_text(prompt, max_tokens=1000, system_prompt=None, messages=None, enable_search=False):

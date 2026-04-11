@@ -15,7 +15,7 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 
 ### Backend (Python/Flask — NEW)
 - **Framework**: Flask 3.x with Flask-CORS
-- **AI Provider**: Google Gemini (`gemini-2.0-flash`) via `google-genai` SDK
+- **AI Provider**: Google Gemini (`gemini-2.5-flash`) via `google-genai` SDK
 - **Entry Point**: `main.py` (Flask app factory pattern)
 - **Dev Port**: 5001 (Vite on 5000 proxies `/api` → Flask on 5001)
 - **Prod Port**: 5000 (gunicorn serves Flask + dist/ static files)
@@ -82,7 +82,7 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 
 ### Backend (Python)
 - flask, flask-cors — Web framework
-- google-genai — Gemini AI SDK (model: `gemini-2.0-flash`)
+- google-genai — Gemini AI SDK (model: `gemini-2.5-flash`)
 - supabase — Database client
 - python-dotenv — Environment variable loading
 - Pillow — Image processing for pantry scanner
