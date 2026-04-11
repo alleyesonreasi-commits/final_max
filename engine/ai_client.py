@@ -10,6 +10,7 @@ MODEL_NAME = "gemini-2.5-flash"
 def generate_text(prompt, max_tokens=1000, system_prompt=None, messages=None, enable_search=False):
     config = types.GenerateContentConfig(
         max_output_tokens=max_tokens,
+        thinking_config=types.ThinkingConfig(thinking_budget=0),
     )
     if system_prompt:
         config.system_instruction = system_prompt
@@ -42,6 +43,7 @@ def generate_with_image(prompt, image_b64, mime_type, max_tokens=1500, system_pr
 
     config = types.GenerateContentConfig(
         max_output_tokens=max_tokens,
+        thinking_config=types.ThinkingConfig(thinking_budget=0),
     )
     if system_prompt:
         config.system_instruction = system_prompt

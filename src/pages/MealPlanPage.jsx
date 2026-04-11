@@ -795,7 +795,7 @@ export default function MealPlanPage() {
               <p className="text-xs font-black text-[#00C58A] uppercase tracking-wide mb-3">Conflicts Resolved Automatically</p>
               {(Array.isArray(conflicts)?conflicts:conflicts.resolved||[]).map((c,i)=>(
                 <div key={i} className="flex items-start gap-2 text-sm text-slate-600 mb-1.5">
-                  <CheckCircle2 size={14} className="text-[#00C58A] mt-0.5 shrink-0"/>{c}
+                  <CheckCircle2 size={14} className="text-[#00C58A] mt-0.5 shrink-0"/>{typeof c === 'string' ? c : (c.detail || c.message || JSON.stringify(c))}
                 </div>
               ))}
             </div>

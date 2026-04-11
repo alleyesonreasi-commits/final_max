@@ -295,20 +295,23 @@ Return ONLY valid JSON. No markdown fences. No explanation."""
     prompt = inject_language(prompt, language)
 
     try:
-        raw_text = generate_text(prompt=prompt, max_tokens=8000)
+        raw_text = generate_text(prompt=prompt, max_tokens=30000)
         clean = raw_text.replace("```json", "").replace("```", "").strip()
 
+        plan_data = None
         try:
             plan_data = json.loads(clean)
         except json.JSONDecodeError:
-            last_brace = clean.rfind("}")
-            if last_brace > 0:
-                try:
-                    plan_data = json.loads(clean[: last_brace + 1])
-                except json.JSONDecodeError:
-                    return jsonify({"error": "Could not parse meal plan", "raw": clean[:500]}), 500
-            else:
-                return jsonify({"error": "Could not parse meal plan", "raw": clean[:500]}), 500
+            for attempt in range(5):
+                last_brace = clean.rfind("}", 0, len(clean) - attempt)
+                if last_brace > 0:
+                    try:
+                        plan_data = json.loads(clean[: last_brace + 1])
+                        break
+                    except json.JSONDecodeError:
+                        continue
+        if plan_data is None:
+            return jsonify({"error": "Could not parse meal plan", "raw": clean[:500]}), 500
 
     except Exception as e:
         return jsonify({"error": f"Meal plan generation failed: {str(e)}"}), 500

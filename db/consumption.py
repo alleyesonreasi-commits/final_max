@@ -16,22 +16,28 @@ def log_consumption(data: dict) -> dict:
         "planned_kcal": data.get("planned_kcal", 0),
         "actual_kcal": data.get("actual_kcal"),
     }
-    res = supabase.table("daily_consumption").upsert(record, on_conflict="member_id,date,slot").execute()
-    return res.data[0] if res.data else {}
+    try:
+        res = supabase.table("daily_consumption").upsert(record, on_conflict="member_id,date,slot").execute()
+        return res.data[0] if res.data else {}
+    except Exception:
+        return {}
 
 
 def get_today_consumption(member_id: str, today: str = None) -> list:
     supabase = get_supabase()
     if not today:
         today = date.today().isoformat()
-    res = (
-        supabase.table("daily_consumption")
-        .select("*")
-        .eq("member_id", member_id)
-        .eq("date", today)
-        .execute()
-    )
-    return res.data or []
+    try:
+        res = (
+            supabase.table("daily_consumption")
+            .select("*")
+            .eq("member_id", member_id)
+            .eq("date", today)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        return []
 
 
 def get_todays_summary(user_id: str, member_id: str, today: str = None) -> dict:

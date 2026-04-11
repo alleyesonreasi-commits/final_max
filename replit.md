@@ -29,7 +29,7 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 - `grocery_extractor.py` — Deterministic grocery extraction (ZERO AI, provable to jury)
 - `vrat_engine.py` — Fasting/vrat intelligence (Navratri, Ekadashi, Monday fast, etc.)
 - `tiffin_optimizer.py` — School tiffin box optimizer for children
-- `bazaar_price.py` — Real-time mandi price calibration via Claude web search
+- `bazaar_price.py` — Real-time mandi price calibration via Gemini web search
 - `language_middleware.py` — Universal language injection for 12 Indian languages
 
 **Frontend:**
