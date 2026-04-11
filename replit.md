@@ -1,46 +1,97 @@
 # NutriNext / ParivarSehat AI
 
 ## Overview
-NutriNext/ParivarSehat AI is a family nutrition planning application designed for Indian households. It aims to provide personalized meal plans, manage groceries, track health, and offer clinical insights, all while maintaining a minimalist and premium user interface. The project's vision is to leverage AI for comprehensive nutritional guidance, incorporating specific Indian dietary habits, cultural considerations, and regional food economics, with a strong focus on clinical accuracy and user convenience.
+NutriNext/ParivarSehat AI is a family nutrition planning application designed for Indian households (BIC 2025 Grand Finale). It provides personalized meal plans, manages groceries, tracks health, and offers clinical insights while maintaining a minimalist and premium UI. The app leverages AI for comprehensive nutritional guidance incorporating Indian dietary habits, cultural considerations, and regional food economics, with strong focus on clinical accuracy.
 
 ## User Preferences
-- **Communication Style**: The agent should communicate clearly and concisely, avoiding jargon where possible.
-- **Workflow**: I prefer an iterative development approach, with regular updates and opportunities for feedback.
-- **Interaction**: Ask before making major architectural changes or introducing new external dependencies.
+- **Communication Style**: Clear and concise, avoiding jargon.
+- **Workflow**: Iterative development with regular updates.
 - **Code Style**: Adhere to established coding practices within the project.
 - **Specific Restrictions**:
     - Do not modify `AuthContext.jsx`, `supabase.js`, `LoginPage.jsx`, `RegisterPage.jsx`, `ProtectedRoute.jsx`.
-    - Do not modify clinical engine files (`conflict.js`, `obmp.js`, `medicationRules.js`, `harmonyScore.js`, `budgetEngine.js`, `calorieCalculator.js`, `icmrConstants.js`).
     - The recipe table name is `recepies` (with an 'e')—do not change this.
 
 ## System Architecture
 
-The application is built with a React 19 frontend using Vite and Tailwind CSS v4, and an Express 5 backend API server. Supabase handles authentication and serves as the PostgreSQL database. AI capabilities are primarily powered by Google Gemini 2.5 Flash for meal planning, chat, grocery generation, and recipe suggestions, while Sarvam AI provides voice-to-text (STT) and text-to-speech (TTS) functionalities.
+### Backend (Python/Flask — NEW)
+- **Framework**: Flask 3.x with Flask-CORS
+- **AI Provider**: Anthropic Claude (`claude-sonnet-4-20250514`) — replaced Gemini
+- **Entry Point**: `main.py` (Flask app factory pattern)
+- **Port**: 5000
 
-**Frontend:**
--   **Frameworks**: React 19, Vite, Tailwind CSS v4.
--   **UI/UX**: Focus on a minimalist, premium design. Features a fixed bottom navigation bar for core functionalities (Home, Meals, AI Chat, Grocery, Profile).
--   **State Management**: Auth state managed via `AuthContext.jsx`.
--   **Multilingual Support**: `LanguageContext.jsx` provides support for 10 Indian languages, with language selection persisted in `localStorage`.
--   **Key Pages**: Dashboard, Family Setup, Meal Plan, Recipe Details, Grocery & Pantry, AI Chat, User Profile, Clinical Insights, Food Scanner, Pantry Scanner.
+**Engine Modules** (`engine/`):
+- `icmr_constants.py` — ICMR calorie/protein RDA tables, GI tables, clinical rules, medication rules
+- `conflict_detector.py` — 6-level conflict detection (allergy → preferences)
+- `plate_modifier.py` — One Base Many Plates per-member modifications
+- `rebalancer.py` — Real-time calorie rebalancing with clinical caps
+- `grocery_extractor.py` — Deterministic grocery extraction (ZERO AI, provable to jury)
+- `vrat_engine.py` — Fasting/vrat intelligence (Navratri, Ekadashi, Monday fast, etc.)
+- `tiffin_optimizer.py` — School tiffin box optimizer for children
+- `bazaar_price.py` — Real-time mandi price calibration via Claude web search
+- `language_middleware.py` — Universal language injection for 12 Indian languages
 
-**Backend:**
--   **Framework**: Express 5.
--   **Core Logic**: Contains a comprehensive "engine" with `icmrConstants.js` (ICMR-NIN guidelines, GI tables, clinical rules), `medicationRules.js` (12 drug interaction rules), `conflict.js` (6-level conflict detection: allergy to preferences), `obmp.js` (One Base Many Plates for per-member modifications), `budgetEngine.js` (regional food cost baselines), `harmonyScore.js` (family dietary harmony scoring), `calorieCalculator.js` (ICMR-based calorie targets), and `fastingCalendar.js` (2026 Indian fasting calendar).
--   **API Endpoints**: Comprehensive set of endpoints for health checks, voice processing, AI interactions (profile chat, meal generation, recipe details, grocery lists, general chat), clinical insights, pantry management, health and nutrition logging, leftover tracking, and analytics.
--   **Meal Generation**: Involves three sequential Gemini calls (staples, 7-day meal plan, buffer) with day-by-day retry logic and robust JSON repair for AI responses.
--   **Clinical Engine**: Contains deterministic, zero-AI logic for conflict resolution, plate modifications, medication interactions, harmony scoring, budget calculations, and calorie targets based on ICMR-NIN guidelines.
--   **Database Interaction**: Utilizes `supabaseAdmin` (service role key) for sensitive operations like meal plan saving, with Row Level Security (RLS) ensuring users only access their own data.
+**API Routes** (`routes/`):
+- `meal_plan.py` — POST `/api/meal-plan/generate`, GET `/api/meal-plan/latest`
+- `daily_feed.py` — GET `/api/daily-feed`
+- `rebalance.py` — POST `/api/rebalance/log-and-adjust`
+- `chat.py` — POST `/api/chat/message`
+- `pantry_scanner.py` — POST `/api/scan-pantry`
+- `grocery.py` — GET `/api/grocery/perishables`, GET `/api/grocery/item-provenance/<item>`
+- `vrat.py` — GET `/api/vrat/types`, GET/POST/PUT/DELETE `/api/vrat/calendar`, GET `/api/vrat/upcoming`, GET `/api/vrat/active`
+- `profile.py` — GET/POST/PUT `/api/profile/family`, POST/PUT/DELETE `/api/profile/member`
 
-**Deployment:**
--   **Development**: Vite (port 5000) proxies `/api` to Express (port 3001) using `concurrently`.
--   **Production**: Express serves built static files from `dist/` and the API on port 5000. Deployment involves building with `npm run build` and then running `node server/index.js` with `NODE_ENV=production`.
+**Auth Middleware** (`middleware/`):
+- `auth.py` — JWT-based auth via Supabase `auth.get_user(token)`. All data endpoints use `@require_auth` decorator; user identity derived server-side, never from client-supplied `user_id`.
+
+**Database Layer** (`db/`):
+- `connection.py` — Supabase client singleton
+- `members.py` — Family and member queries (uses `families` + `family_members` tables)
+- `meal_plans.py` — Meal plan CRUD and grocery list storage
+- `consumption.py` — Daily consumption logging + `build_live_context_block()` + `get_todays_summary()`
+- `pantry.py` — Pantry item management
+
+**Prompt Files** (`prompts/`):
+- `nutritionist_system.txt` — Poshan Mitra chat persona
+- `meal_planner_base.txt` — Meal plan generation instructions
+- `pantry_scanner_system.txt` — Pantry scanner instructions
+
+### Frontend (React/Vite)
+- **Frameworks**: React 19, Vite, Tailwind CSS v4
+- **State Management**: Auth via `AuthContext.jsx`, language via `LanguageContext.jsx`
+- **Key Pages**: Dashboard, Family Setup, Meal Plan, Recipe Details, Grocery & Pantry, AI Chat, Profile, Clinical Insights, Food Scanner, Pantry Scanner
+
+### Database
+- **Provider**: Supabase (PostgreSQL with REST API)
+- **Key Tables**: `families`, `family_members`, `meal_plans`, `grocery_lists`, `daily_consumption`, `chat_messages`, `vrat_calendar`, `pantry_items`
+- **Schema file**: `supabase/schema.sql` (base), `supabase/migration_flask_tables.sql` (Flask-specific tables)
 
 ## External Dependencies
 
--   **Authentication & Database**: Supabase (PostgreSQL).
--   **AI Services**:
-    -   Google Gemini 2.5 Flash (`gemini-2.5-flash`) for general AI tasks (meal planning, profile chat, grocery generation, recipe details, vision-based scanning).
-    -   Sarvam AI for Speech-to-Text (`saarika:v2`) and Text-to-Speech (`bulbul:v2`, speaker `anushka`).
--   **Frontend Tooling**: Vite, Tailwind CSS v4, React 19.
--   **Backend Tooling**: Express 5.
+### Backend (Python)
+- flask, flask-cors — Web framework
+- anthropic — Claude AI SDK (model: `claude-sonnet-4-20250514`)
+- supabase — Database client
+- python-dotenv — Environment variable loading
+- Pillow — Image processing for pantry scanner
+- gunicorn — Production WSGI server
+
+### Frontend
+- React 19, Vite, Tailwind CSS v4, Zustand
+
+### Environment Variables (Secrets)
+- `ANTHROPIC_API_KEY` — Claude API key
+- `SUPABASE_URL` / `VITE_SUPABASE_URL` — Supabase project URL
+- `SUPABASE_SERVICE_KEY` — Service role key (backend only)
+- `SUPABASE_ANON_KEY` / `VITE_SUPABASE_ANON_KEY` — Anon key (used for auth verification + frontend)
+
+## Key Architecture Decisions
+1. **Deterministic Grocery Lists**: `grocery_extractor.py` uses ZERO AI — extracts directly from meal plan JSON ingredients arrays. This is provable to jury and eliminates hallucination.
+2. **Language Injection Pattern**: Every Claude prompt passes through `inject_language()` as the last step before API call, ensuring all user-visible text is in the selected language.
+3. **Clinical Safety**: ICMR rules, medication interactions, and allergy constraints are deterministic engine logic — never delegated to AI.
+4. **Shared Family Meals**: One base recipe per meal slot with per-member plate modifications (One Base Many Plates pattern).
+5. **Meal Plan JSON**: Every meal includes `ingredients[]` array with `is_staple` flags — enables deterministic grocery extraction.
+
+## Migration Notes
+- Old Node.js/Express + Gemini backend (`server/`) has been fully removed. Flask is the sole backend.
+- Member profile updates auto-recompute ICMR calorie/protein targets.
+- All data endpoints enforce JWT auth via `@require_auth` middleware.
