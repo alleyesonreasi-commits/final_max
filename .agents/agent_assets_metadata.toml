@@ -12,3 +12,9 @@ id = "Gi-CoQYfSUvJtwph93LrQ"
 uri = "file://demo/BIC_2025_Demo_Script.txt"
 type = "text"
 title = "BIC 2025 Complete Demo Script"
+
+[[outputs]]
+id = "Y2vD9vIgvo_Y8m8IcKQVc"
+uri = "file://demo/BIC_SPEEDRUN_DEMO_SCRIPT.md"
+type = "text"
+title = "BIC Speed-Run Demo Script (2:45)"
