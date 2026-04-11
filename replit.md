@@ -17,7 +17,8 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 - **Framework**: Flask 3.x with Flask-CORS
 - **AI Provider**: Anthropic Claude (`claude-sonnet-4-20250514`) — replaced Gemini
 - **Entry Point**: `main.py` (Flask app factory pattern)
-- **Port**: 5000
+- **Dev Port**: 5001 (Vite on 5000 proxies `/api` → Flask on 5001)
+- **Prod Port**: 5000 (gunicorn serves Flask + dist/ static files)
 
 **Engine Modules** (`engine/`):
 - `icmr_constants.py` — ICMR calorie/protein RDA tables, GI tables, clinical rules, medication rules
@@ -91,7 +92,16 @@ NutriNext/ParivarSehat AI is a family nutrition planning application designed fo
 4. **Shared Family Meals**: One base recipe per meal slot with per-member plate modifications (One Base Many Plates pattern).
 5. **Meal Plan JSON**: Every meal includes `ingredients[]` array with `is_staple` flags — enables deterministic grocery extraction.
 
+## Development
+```bash
+npm run dev     # Vite (5000) + Flask (5001) via concurrently
+npm run build   # Production build → dist/
+npm start       # gunicorn production server on 5000
+```
+
 ## Migration Notes
 - Old Node.js/Express + Gemini backend (`server/`) has been fully removed. Flask is the sole backend.
 - Member profile updates auto-recompute ICMR calorie/protein targets.
 - All data endpoints enforce JWT auth via `@require_auth` middleware.
+- Frontend rebuild (Task #2) is updating all API calls to match the new Flask endpoints.
+- Post-merge setup script: `scripts/post-merge.sh` (npm install + pip install)

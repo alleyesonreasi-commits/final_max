@@ -3,9 +3,10 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently \"vite\" \"python main.py\"",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "gunicorn --bind 0.0.0.0:5000 main:app"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",
