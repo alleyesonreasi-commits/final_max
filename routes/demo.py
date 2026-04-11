@@ -89,34 +89,37 @@ SHARMA_MEMBERS = [
 def quick_login():
     supabase = get_supabase()
 
+    user_id = None
     try:
         auth_resp = supabase.auth.sign_in_with_password({
             "email": DEMO_EMAIL,
             "password": DEMO_PASSWORD,
         })
-        session = auth_resp.session
         user_id = auth_resp.user.id
     except Exception:
         try:
             supabase.auth.sign_up({
                 "email": DEMO_EMAIL,
                 "password": DEMO_PASSWORD,
-                "options": {"data": {"name": "Demo User"}},
+                "options": {"data": {"name": "Demo User", "profile_complete": True}},
             })
             auth_resp = supabase.auth.sign_in_with_password({
                 "email": DEMO_EMAIL,
                 "password": DEMO_PASSWORD,
             })
-            session = auth_resp.session
             user_id = auth_resp.user.id
         except Exception as e:
             return jsonify({"error": f"Demo login failed: {str(e)}"}), 500
 
-    if not session:
+    if not user_id:
         return jsonify({"error": "Could not create demo session"}), 500
 
-    access_token = session.access_token
-    refresh_token = session.refresh_token
+    try:
+        supabase.auth.admin.update_user_by_id(user_id, {
+            "user_metadata": {"profile_complete": True, "full_name": "Demo User"}
+        })
+    except Exception as e:
+        print(f"[Demo] Metadata update warning: {e}")
 
     try:
         fam_res = supabase.table("families").select("id").eq("user_id", user_id).execute()
@@ -134,9 +137,21 @@ def quick_login():
     except Exception as e:
         print(f"[Demo] Family seed warning: {e}")
 
+    try:
+        auth_resp2 = supabase.auth.sign_in_with_password({
+            "email": DEMO_EMAIL,
+            "password": DEMO_PASSWORD,
+        })
+        session = auth_resp2.session
+    except Exception as e:
+        return jsonify({"error": f"Demo re-login failed: {str(e)}"}), 500
+
+    if not session:
+        return jsonify({"error": "Could not create demo session"}), 500
+
     return jsonify({
-        "access_token": access_token,
-        "refresh_token": refresh_token,
+        "access_token": session.access_token,
+        "refresh_token": session.refresh_token,
         "user": {"email": DEMO_EMAIL, "id": user_id},
         "message": "Demo mode active — Sharma family loaded",
     })

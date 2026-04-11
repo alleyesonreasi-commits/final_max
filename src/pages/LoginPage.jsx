@@ -114,6 +114,10 @@ export default function LoginPage() {
               access_token: data.access_token,
               refresh_token: data.refresh_token,
             })
+            const { data: { user } } = await supabase.auth.getUser()
+            if (user && (!user.user_metadata?.profile_complete)) {
+              await supabase.auth.updateUser({ data: { profile_complete: true } })
+            }
             navigate('/daily-feed')
           } catch (err) {
             setError(err.message)
